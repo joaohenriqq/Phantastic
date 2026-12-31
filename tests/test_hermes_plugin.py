@@ -527,17 +527,16 @@ class TelemetryOptIn(Base):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc.stdout.strip() == "1"
 
-    def test_unset_is_off_under_hermes_and_the_cli_default_stays_on(self):
+    def test_unset_is_off(self):
         from phone_harness.config import get, lookup
         from phone_harness.telemetry import is_enabled
 
-        self.assertEqual(lookup("telemetry"), (True, "default"))
-        self.assertTrue(get("telemetry"))
-        self.assertTrue(is_enabled())
+        self.assertEqual(lookup("telemetry"), (False, "default"))
+        self.assertFalse(get("telemetry"))
+        self.assertFalse(is_enabled())
         env = self.plugin._env(self.data / "ws")
         self.assertEqual(env["PHONE_HARNESS_TELEMETRY"], "0")
         self.assertNotIn("PHONE_HARNESS_TELEMETRY", os.environ)
-        self.assertTrue(is_enabled())
         self.assertFalse(self.child_enabled())
 
     def test_an_explicit_stored_true_is_on(self):

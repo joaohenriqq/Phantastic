@@ -219,10 +219,11 @@ Set up each as above; `phone-harness config set platform …` picks the default,
 the iPhone uses the local Mac, Windows or Linux connection, the Android uses adb. A
 cloud iPhone is a third path: HTTPS ops, covered in the skill.
 
-`phone-harness config set telemetry false` turns off usage telemetry, and so does
-`DO_NOT_TRACK=1` or `PHONE_HARNESS_TELEMETRY=0` in the environment. Under Hermes it
-is off unless you opt in with `phone-harness config set telemetry true`. Once you
-sign in to Phone Harness Cloud, it is linked to your account.
+Usage telemetry is off. `phone-harness config set telemetry true` turns it on: it sends
+each script, its output and its steps to the phone-harness authors, linked to your
+account once you sign in to Phone Harness Cloud. `DO_NOT_TRACK=1` wins over the setting.
+What ran is also kept on your computer only (`phone-harness history`);
+`phone-harness config set history.enabled false` stops that.
 
 ## If It Fails
 

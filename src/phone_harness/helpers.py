@@ -18,10 +18,12 @@ live inside one backend each, behind the ops documented in transport.py, so
 `nav.home` and `screen.text` mean the same thing everywhere even though an
 iPhone answers them with a Cmd+1 keystroke and Vision OCR.
 """
-import hashlib, importlib.util, time
+import difflib, hashlib, importlib.util, os, tempfile, time
+from contextlib import contextmanager as _contextmanager
 from pathlib import Path
 
-from . import transport
+from . import guard, journal, transport
+from .guard import HumanNeeded               # re-exported for agent scripts
 from .transport import Unsupported          # re-exported for agent scripts
 from .workspace import agent_workspace, repo_root
 
@@ -105,16 +107,40 @@ def find_window():
     return send("screen.bounds")
 
 
+@_contextmanager
+def _capture():
+    """(path, bounds) of a capture that is deleted again afterwards."""
+    fd, path = tempfile.mkstemp(prefix="phone-harness-", suffix=".png")
+    os.close(fd)
+    try:
+        yield send("screen.capture", path=path)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _image_px(path):
+    """[width, height] of a capture. A PNG says so in its first bytes, on any
+    computer; the picture reader only exists on a Mac."""
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return [int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")]
+    from . import ocr as _vision
+    return list(_vision.image_size(path))
+
+
 def screen_info():
     """{window, frontmost, img_px} — bounds, focus state, capture size.
 
     On iPhone Mirroring this still works when the session is blocked, as
     long as the mirroring window exists."""
-    from . import ocr as _vision
-    path, win = send("screen.capture")
-    w, h = _vision.image_size(path)
+    with _capture() as (path, win):
+        size = _image_px(path)
     return {"window": win, "frontmost": bool(send("focus.probe")[0]),
-            "img_px": [w, h]}
+            "img_px": size}
 
 
 def screenshot(path=None):
@@ -137,9 +163,11 @@ def image_point(x, y, image_size=None):
     current window and capture size are queried every call so window movement,
     resizing, and Retina/non-Retina captures are handled correctly.
     """
-    info = screen_info()
-    iw, ih = image_size or info["img_px"]
-    win = info["window"]
+    if image_size:
+        (iw, ih), win = image_size, _win()          # no need to take another picture
+    else:
+        info = screen_info()
+        (iw, ih), win = info["img_px"], info["window"]
     if iw <= 0 or ih <= 0:
         raise ValueError("image dimensions must be positive")
     return (win["x"] + x * win["w"] / iw,
@@ -183,8 +211,14 @@ def screen(min_confidence=0.3):
     "tree" when the OS reported it exactly.
 
     On Android the boxes come from the accessibility tree. On iPhone Mirroring
-    they come from recognizing the text in the mirror."""
-    return send("screen.text", min_confidence=min_confidence)
+    they come from recognizing the text in the mirror.
+
+    What it reads also goes past the watchdog (guard.py): a captcha, a
+    sign-in code or a password screen is pointed out, and in a routine it is
+    waited out, because only the owner may answer it."""
+    def read():
+        return send("screen.text", min_confidence=min_confidence)
+    return guard.watch(read(), read)
 
 
 ocr = screen  # old name, still called by existing helpers and skills
@@ -196,22 +230,76 @@ def ocr_pixels(min_confidence=0.3):
     return send("screen.text_pixels", min_confidence=min_confidence)
 
 
+def _matching(items, query, exact, texts):
+    """The items any of whose texts match `query`: a string, or several to
+    accept ("Send" or "Enviar"). Case never matters. Accents matter only when
+    something matches with them: "Configuracoes" finds "Configurações", which
+    is also how a recogniser that drops accents is still found."""
+    queries = [query] if isinstance(query, str) else list(query)
+    for plain in (str.lower, guard.fold):
+        wanted = [plain(q) for q in queries]
+        hits = [item for item in items
+                if any((plain(t) == q if exact else q in plain(t))
+                       for t in texts(item) if t for q in wanted)]
+        if hits:
+            return hits
+    return []
+
+
+def _missing(what, query, visible):
+    """The error for something that is not there: what is, and what is closest."""
+    close = []
+    for q in [query] if isinstance(query, str) else query:
+        by_fold = {guard.fold(v): v for v in visible}
+        close += [by_fold[m] for m in difflib.get_close_matches(guard.fold(q), by_fold, n=3, cutoff=0.6)]
+    hint = f"; closest: {list(dict.fromkeys(close))}" if close else ""
+    return RuntimeError(f"no {what} matches {query!r}{hint}; saw: {visible[:30]}")
+
+
+def _find_within(read, timeout, interval=0.4):
+    """(hits, everything read) from `read()`, asked again until it hits or
+    `timeout` seconds are up."""
+    deadline = time.time() + timeout
+    while True:
+        hits, items = read()
+        if hits or time.time() >= deadline:
+            return hits, items
+        time.sleep(interval)
+
+
+def _expect(expect, timeout, did):
+    """After an action: wait for the text that says it worked, or say it did not."""
+    if expect is None:
+        return
+    if wait_for_text(expect, timeout=timeout) is None:
+        raise RuntimeError(f"{did}, but {expect!r} did not appear within {timeout:g}s; "
+                           f"saw: {[o['text'] for o in screen()][:30]}")
+
+
 def find_text(query, exact=False):
-    """Visible text matching query (case-insensitive substring by default)."""
-    q = query.lower()
-    return [o for o in screen()
-            if (o["text"].lower() == q if exact else q in o["text"].lower())]
+    """Visible text matching query (case-insensitive substring by default).
+    `query` may be a list: any of them. An accent the query or the screen
+    leaves out does not stop a match."""
+    return _matching(screen(), query, exact, lambda o: (o["text"],))
 
 
-def tap_text(query, index=0, exact=False):
+def tap_text(query, index=0, exact=False, timeout=0, expect=None, expect_timeout=10):
     """Find text on screen and tap its center. Raises with what IS visible on
-    failure, so the next step is informed."""
-    hits = find_text(query, exact=exact)
+    failure, so the next step is informed.
+
+    `timeout` waits that many seconds for the text to appear first. `expect`
+    is the text that will be there once the tap has worked: it is waited for,
+    and its absence raises. The tap is never repeated, since the first may
+    have gone through."""
+    def read():
+        boxes = screen()
+        return _matching(boxes, query, exact, lambda o: (o["text"],)), boxes
+    hits, boxes = _find_within(read, timeout)
     if not hits:
-        visible = [o["text"] for o in screen()][:30]
-        raise RuntimeError(f"no visible text matches {query!r}; saw: {visible}")
+        raise _missing("visible text", query, [o["text"] for o in boxes])
     hit = hits[index]
     tap(hit["x"], hit["y"])
+    _expect(expect, expect_timeout, f"tapped {hit['text']!r}")
     return hit
 
 
@@ -221,7 +309,9 @@ def ui():
     """The accessibility tree. Exact where screen() is inferred. Raises
     Unsupported on iPhone Mirroring, whose window is an opaque video stream —
     gate on supports('tree')."""
-    return send("tree")
+    def read():
+        return send("tree")
+    return guard.watch(read(), read)
 
 
 def find_nodes(query=None, exact=False, clickable_only=False, nodes=None):
@@ -231,10 +321,7 @@ def find_nodes(query=None, exact=False, clickable_only=False, nodes=None):
         items = [n for n in items if n["clickable"]]
     if query is None:
         return items
-    q = query.lower()
-    return [n for n in items
-            if any((f.lower() == q if exact else q in f.lower())
-                   for f in (n["text"], n["desc"], n["id"]) if f)]
+    return _matching(items, query, exact, lambda n: (n["text"], n["desc"], n["id"]))
 
 
 def tap_node(node):
@@ -243,26 +330,32 @@ def tap_node(node):
     return node
 
 
-def tap_ui(query, index=0, exact=False, clickable_only=False):
+def tap_ui(query, index=0, exact=False, clickable_only=False, timeout=0,
+           expect=None, expect_timeout=10):
     """Find an element in the accessibility tree and tap it.
 
     Preferred over tap_text() where a tree exists: exact bounds, and it sees
     elements with no visible label — an icon carrying only a
-    content-description is invisible to OCR but present here.
+    content-description is invisible to OCR but present here. `timeout`,
+    `expect` and `expect_timeout` are as in tap_text().
     """
-    nodes = ui()
-    hits = find_nodes(query, exact=exact, clickable_only=clickable_only,
-                      nodes=nodes)
+    def read():
+        nodes = ui()
+        return find_nodes(query, exact=exact, clickable_only=clickable_only,
+                          nodes=nodes), nodes
+    hits, nodes = _find_within(read, timeout)
     if not hits:
-        visible = [n["text"] or n["desc"] or n["id"]
-                   for n in nodes if n["text"] or n["desc"] or n["id"]][:30]
-        raise RuntimeError(f"no element matches {query!r}; saw: {visible}")
-    return tap_node(hits[index])
+        raise _missing("element", query, [n["text"] or n["desc"] or n["id"]
+                                          for n in nodes if n["text"] or n["desc"] or n["id"]])
+    node = tap_node(hits[index])
+    _expect(expect, expect_timeout, f"tapped {node['text'] or node['desc'] or node['id']!r}")
+    return node
 
 
 # --- input ------------------------------------------------------------------
 
 def tap(x, y):
+    journal.point(x, y)
     return send("input.tap", x=x, y=y)
 
 
@@ -670,6 +763,37 @@ def wait(seconds=1.0):
     time.sleep(seconds)
 
 
+def blocker():
+    """What on this screen only the owner may answer, or None: {kind, what,
+    text}. `kind` is 'captcha', 'code', 'password', 'biometric' or 'limit'."""
+    return guard.detect(send("screen.text", min_confidence=0.3))
+
+
+def wait_for_human(reason=None, timeout=600):
+    """Hand the phone to its owner: alert them, then wait until they are done.
+
+    With a captcha, code or password on screen, done is when it is gone. With
+    none, say in `reason` what they have to do, and done is when the screen
+    changes. Returns the text on screen after; raises HumanNeeded when nobody
+    comes within `timeout` seconds. Never answer such a screen yourself."""
+    def read():
+        return send("screen.text", min_confidence=0.3)
+    found = blocker()
+    if found:
+        return guard.wait_until_clear(found, read, timeout=timeout)
+    from . import alerts
+    alert = alerts.send("human", detail=reason or "")
+    before, deadline = _text_set(_content_texts()), time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(2)
+        boxes = _content_texts()
+        if _text_set(boxes) != before and not guard.detect(boxes):
+            alerts.resolve(alert)
+            return boxes
+    raise HumanNeeded(f"nobody came to the phone within {timeout / 60:g} minutes"
+                      + (f": {reason}" if reason else ""))
+
+
 def wait_for_text(query, timeout=10.0, exact=False, interval=0.5):
     """Poll until `query` is visible; -> its box or None. The verify step
     after an action: wait for the thing you expect to appear rather than
@@ -697,14 +821,25 @@ def wait_for_app(app_id, timeout=10.0, interval=0.3):
         time.sleep(interval)
 
 
+def _digest():
+    """A fingerprint of the screen: the phone's own where it can work one out,
+    which saves sending the picture, else that of a capture."""
+    if phone.supports("screen.digest"):
+        try:
+            return send("screen.digest")
+        except Unsupported:
+            pass
+    with _capture() as (path, _):
+        return hashlib.md5(Path(path).read_bytes()).hexdigest()
+
+
 def wait_stable(timeout=6.0, interval=0.5, settle=2):
     """Wait until `settle` consecutive captures are identical (animation done).
     The status-bar clock ticks once a minute, so near-misses are rare."""
     prev, same = None, 0
     deadline = time.time() + timeout
     while time.time() < deadline:
-        path, _ = send("screen.capture")
-        digest = hashlib.md5(Path(path).read_bytes()).hexdigest()
+        digest = _digest()
         same = same + 1 if digest == prev else 0
         if same >= settle - 1:
             return True

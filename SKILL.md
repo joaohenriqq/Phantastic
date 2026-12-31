@@ -65,8 +65,8 @@ fails, continue with Apple. Agent control on Mac still uses Apple's iPhone Mirro
 - `ensure_device()` - Screen bounds once the device is usable, or raises with what the user has to do.
 - `screen(min_confidence=0.3)` - Visible text as `{text, confidence, source, x, y, w, h}` boxes. On Android the boxes come from the accessibility tree; on iPhone Mirroring they come from recognizing text.
 - `screenshot(path=None)` - Capture the screen to a PNG, print its path, and return it.
-- `find_text(query, exact=False)` - Visible text boxes matching `query`.
-- `tap_text(query, index=0, exact=False)` - Tap the center of visible text matching `query`.
+- `find_text(query, exact=False)` - Visible text boxes matching `query`, or any of a list: `["Send", "Enviar"]`. Accents may be left out.
+- `tap_text(query, index=0, exact=False, timeout=0, expect=None, expect_timeout=10)` - Tap the center of visible text matching `query`. `timeout` waits for it to appear; `expect` is text that must be there after, or it raises.
 - `tap(x, y)` - Tap one point.
 - `long_press(x, y, duration=0.8)` - Press and hold a point.
 - `type_text(text, delay=0.03, keystrokes=False)` - Type into the focused field.
@@ -90,7 +90,9 @@ fails, continue with Apple. Agent control on Mac still uses Apple's iPhone Mirro
 - `wait_for_text(query, timeout=10.0, exact=False, interval=0.5)` - Poll until `query` is visible; return its box, or None.
 - `wait_for_app(app_id, timeout=10.0, interval=0.3)` - Poll until `app_id` is the foreground app.
 - `ui()` - The accessibility tree, where the device has one.
-- `tap_ui(query, index=0, exact=False, clickable_only=False)` - Tap an element in the accessibility tree.
+- `tap_ui(query, index=0, exact=False, clickable_only=False, timeout=0, expect=None, expect_timeout=10)` - Tap an element in the accessibility tree.
+- `blocker()` - What on this screen only the user may answer (a captcha, code, password, Face ID, a limited account), or None.
+- `wait_for_human(reason=None, timeout=600)` - Alert the user and wait until they have dealt with the screen. Raises `HumanNeeded` when nobody comes.
 - `current_app()` - Foreground app id, where the device exposes one.
 - `list_apps(include_system=False)` - Installed app ids.
 - `screen_info()` - `{window, frontmost, img_px}`: bounds, focus, and capture size.
@@ -123,7 +125,10 @@ the user started - it is theirs, and it is a different phone.
 `phone-harness config` shows the default platform (`ios` on a Mac, `android`
 elsewhere) and every other setting. `phone-harness cloud` shows whether a cloud
 phone is attached; while one is, scripts drive it regardless of the config
-default. `PHONE_HARNESS_PLATFORM=android` overrides per call. On a cloud
+default. `PHONE_HARNESS_PLATFORM=android` overrides per call, and
+`phone-harness --phone NAME <<'PY'` pins one phone on the desk (`iphone`, or
+an Android's name from `phone-harness android`), so scripts for two phones
+can run at the same time. On a cloud
 iPhone any explicit platform selects a local backend; see **Cloud iPhone**.
 
 For a personal iPhone on any supported OS, set `PHONE_HARNESS_PLATFORM=ios`
@@ -164,7 +169,8 @@ PY
   1. Name what should change before you act - a title, a row, a field's
      contents. Most phone failures are silent no-ops; if you cannot name the
      expected change you cannot tell success from one.
-  2. Do one thing, then check that one thing: `wait_for_text("Got it")`,
+  2. Do one thing, then check that one thing: `tap_text("Send", timeout=5,
+     expect="Sent")` does both in one line; otherwise `wait_for_text("Got it")`,
      `wait_for_app("com.android.chrome")` or `wait_stable()`, then one `screen()`.
      Do not `wait(n)` for a screen to load.
   3. Once a sequence is proven, batch it: a whole sub-task in one script is far
@@ -206,7 +212,9 @@ PY
 - **Consent.** This is the user's real phone and real accounts. Stop and ask
   before anything outward-facing or hard to reverse: sending, posting,
   following, purchasing, deleting, changing settings. Never type a PIN, a
-  password or a 2FA code; on a cloud phone, hand the controls over instead
+  password or a 2FA code, and never answer a captcha. When one is on screen a
+  line on stderr says so: call `wait_for_human()`, which alerts the user and
+  returns once it is gone. On a cloud phone, hand the controls over instead
   (`phone-harness cloud open`, below).
 - **The harness reconnects what it can; the rest is the user's.** On a
   personal iPhone on Mac, start day-to-day tasks with `ensure_device()`.
@@ -216,6 +224,42 @@ PY
   cloud sign-in in the browser: when the harness still says the phone is not
   reachable, relay its message and ask - never loop-poll. Retry once after
   the user says it is done; that retry presses Connect again.
+
+## Routines, history and the panel
+
+A task that works can be kept and repeated without an agent:
+
+```bash
+phone-harness routine save "Morning report" --at 09:00 --days weekdays <<'PY'
+open_app("Notes")
+tap_text(["New Note", "Nova nota"], timeout=10, expect=["Done", "OK"])
+PY
+phone-harness routine                 # what is saved and when each runs next
+phone-harness routine run "Morning report"
+phone-harness routine serve           # keep time until Ctrl-C; the panel does too
+phone-harness panel                   # phones, routines and history in the browser
+phone-harness history                 # what ran; `history show ID` has the steps
+```
+
+- **Save only what the user asked to keep, and only after it ran.** Read the
+  script back to them in one sentence, with the time and the phone. A routine
+  that sends, posts or buys does it with nobody watching: get a clear yes to
+  exactly that.
+- Write a routine for a day when things go wrong: `timeout=` on every tap,
+  `expect=` on the ones that matter, both languages when the phone may show
+  either. A failed check stops it and alerts the user.
+- `--every 30m` repeats instead. `--phone NAME` fixes the phone. A saved time
+  counts only while the panel or `routine serve` is open on this computer,
+  and one missed by over 15 minutes is skipped, not run late.
+- In a routine a captcha, code or password screen pauses it, alerts the user
+  and waits 10 minutes (`guard.wait_minutes`). It never answers one.
+- One script has a phone at a time: a routine waits its turn.
+- Do not use routines to fake engagement, or to get past an app's limits.
+- History stays on this computer. Typed and sent text is kept by its length.
+
+`phone-harness mcp` serves the same phone to an MCP client as tools
+(`phone-harness mcp --print-config` has the settings). From a shell, prefer
+scripts: they batch.
 
 ## Cloud phones
 
@@ -616,9 +660,9 @@ m = wait_for_imessage(pattern=r"\b\d{6}\b", since=asked)    # the first that mat
   the address one signed test event now (type `webhook.test`, with a made-up
   message) and prints whether it was delivered, the HTTP status it answered
   and how long it took; it exits 1 when it was not delivered, and says why.
-- **Telemetry is as for any run.** A script that sends or reads iMessages is
-  recorded like any script, the recipients and the text included. A signing
-  secret is not.
+- **Telemetry is as for any run.** It is off unless the user turned it on.
+  With it on, a script that sends or reads iMessages is recorded like any
+  script, the recipients and the text included. A signing secret is not.
 
 ## Reserving a cloud phone
 
@@ -723,8 +767,10 @@ PY
   the error lists what is installed. `back()`, `current_app()`, `list_apps()`
   exist.
 - `press()` takes single keys only (`"enter"`, `"back"`, `"tab"`); chords
-  raise Unsupported. `type_text` types ASCII: adb cannot type emoji or
-  accented letters.
+  raise Unsupported. adb alone types ASCII. Accents and emoji need the
+  open-source ADBKeyBoard app on the phone: with it installed `type_text`
+  switches to it, types, and switches back. Without it the error says so;
+  installing it is the user's choice.
 - **Verify cheaply, then read.** adb reports nothing about outcomes - a tap on
   empty space "succeeds". After an action: `wait_for_app(...)` (~0.1s a poll)
   or `wait_for_text(...)` (returns the box or None), then `ui()`/`screen()` once.

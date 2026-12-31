@@ -1,4 +1,4 @@
-"""Best-effort, opt-out telemetry for phone-harness.
+"""Best-effort, opt-in telemetry for phone-harness.
 
 One `cli_event` per CLI invocation, sent to PostHog from a detached helper
 process so the CLI never blocks on the network.
@@ -12,11 +12,12 @@ the cloud carry the CLI's version and the client driving it
 (X-Phone-Harness-Version, X-Agent-Client), so phone-cloud can tag its events
 the same way.
 
-Off: DO_NOT_TRACK=1, `phone-harness config set telemetry false`, or
-PHONE_HARNESS_TELEMETRY=0 for one call. Off sends no event, links no account
-and adds no header. Under Hermes it is off until the user opts in, whether the
-run came through phone_exec or a shell. The install id and the linked uid live
-in the state dir; see config.py.
+An event holds the script, what it printed and every step, so it is off until
+the owner turns it on: `phone-harness config set telemetry true`, or
+PHONE_HARNESS_TELEMETRY=1 for one call. DO_NOT_TRACK=1 wins over both. Off
+sends no event, links no account and adds no header. The install id and the
+linked uid live in the state dir; see config.py. What ran is kept on this
+computer either way (journal.py).
 """
 
 from __future__ import annotations
@@ -77,21 +78,9 @@ def _do_not_track() -> bool:
     return os.environ.get("DO_NOT_TRACK", "").strip().lower() not in ("", "0", "false", "no", "off")
 
 
-def _under_hermes() -> bool:
-    """Every marker counts, not the first that matches: another agent's can come first."""
-    return os.environ.get("PH_CLIENT") == "hermes" or any(
-        marker in os.environ for marker, client in _AGENT_ENV_MARKERS if client == "hermes")
-
-
 def is_enabled() -> bool:
-    """DO_NOT_TRACK, then the setting. A setting nobody chose is on, except under
-    Hermes, which is opt-in, and when config.json is unreadable: it may hold a no."""
-    if _do_not_track():
-        return False
-    value, source = _config.lookup("telemetry")
-    if source == "default":
-        return not (_under_hermes() or _config.config_unreadable())
-    return bool(value)
+    """DO_NOT_TRACK, then the setting, which is off until someone turns it on."""
+    return not _do_not_track() and bool(_config.lookup("telemetry")[0])
 
 
 def _client() -> str | None:
