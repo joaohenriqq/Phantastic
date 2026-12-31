@@ -23,7 +23,7 @@ RISKY_CALLS = frozenset({"open", "exec", "eval", "compile", "__import__", "break
 # Names helpers.py imports for itself. A script that pulls them in can reach this computer
 # (importlib.import_module, Path.home().read_text, the transport module).
 _HOST_NAMES = frozenset({
-    "hashlib", "importlib", "time", "Path", "transport",
+    "difflib", "guard", "hashlib", "importlib", "journal", "os", "tempfile", "time", "Path", "transport",
     "CORE_DIR", "REPO_ROOT", "AGENT_WORKSPACE",
 })
 _DUNDER = re.compile(r"^__\w+__$")

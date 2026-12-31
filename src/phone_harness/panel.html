@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone Harness</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='8' y='2' width='16' height='28' rx='4' fill='%23ff2e7e'/%3E%3C/svg%3E">
+<style nonce="{{nonce}}">
+:root{color-scheme:light dark;
+  --bg:light-dark(#e3f0f5,#06222e);--card:light-dark(#fff,#0c3140);--ink:light-dark(#06222e,#e8f5fa);
+  --soft:light-dark(#4b6773,#9dbcc8);--line:light-dark(#c4dae3,#1d4a5b);--fill:light-dark(#d2e6ee,#123c4c);
+  --hot:light-dark(#d4125c,#ff5c9a);--hotfill:light-dark(#ffe1ec,#4a1730);--go:light-dark(#0b7285,#5cd0e6);--ongo:light-dark(#fff,#06222e)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+h1,h2,p,ul{margin:0;padding:0}ul{list-style:none}
+h1{font-size:20px;font-weight:650}h2{font-size:17px;font-weight:650;margin-bottom:12px}
+button,input,select{font:inherit;color:inherit}
+button{min-height:40px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
+button:hover{border-color:var(--go)}button:disabled{opacity:.45;cursor:default}
+button.main{background:var(--go);border-color:var(--go);color:var(--ongo);font-weight:600}
+button.quiet{border-color:transparent;background:transparent;color:var(--soft)}
+button.hot{color:var(--hot)}
+input,select{min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);width:100%}
+:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px}
+header select{width:auto;margin-left:auto}
+#clock{color:var(--soft);font-size:14px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,400px) minmax(0,1fr);gap:28px;padding:4px 24px 32px;max-width:1440px;margin:auto;align-items:start}
+section{background:var(--card);border-radius:18px;padding:18px}
+section+section{margin-top:20px}
+#alerts:empty{display:none}
+#alerts{padding:0 24px 16px;max-width:1440px;margin:auto;display:grid;gap:10px}
+.alert{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;background:var(--hotfill);border-radius:14px;padding:12px 18px}
+.alert b{color:var(--hot)}.alert span{flex:1 1 200px;overflow-wrap:anywhere}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:16px}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--soft);margin-right:8px}
+.dot.on{background:var(--go)}
+#device{position:relative;margin:0 auto;border-radius:38px;padding:12px;background:#04141b;box-shadow:0 18px 40px -18px #0009;width:min(100%,300px)}
+#device.live{width:fit-content;max-width:100%}
+#device .glass{position:relative;border-radius:27px;overflow:hidden;background:#0a2a37;aspect-ratio:9/19.5;touch-action:none;cursor:pointer}
+#device.live .glass{aspect-ratio:auto}
+#shot{display:block;max-width:100%;height:max(420px,calc(100vh - 370px));user-select:none;-webkit-user-drag:none}
+.wide #shot{height:auto;width:100%}
+#shot:not([src]){display:none}
+#note{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:28px;color:#d6ecf4;background:#06222ed9;white-space:pre-line;overflow-wrap:anywhere}
+#note:empty{display:none}
+#ring{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;border:3px solid #ff2e7e;background:#ff2e7e33;pointer-events:none}
+.keys{display:flex;justify-content:center;gap:8px;margin-top:14px}
+.keys button{flex:1 1 auto;max-width:120px;padding:0 8px}
+#type{display:flex;gap:8px;margin:10px auto 0;max-width:400px}#type input{flex:1}#type button{flex:none}
+.hint{color:var(--soft);font-size:14px}
+#stage .hint{text-align:center;margin-top:12px}
+.item{padding:14px 0;border-top:1px solid var(--line)}.item:first-child{border-top:0;padding-top:0}.item:last-child{padding-bottom:0}
+.row{display:flex;align-items:center;gap:8px}.row>:first-child{flex:1}
+.item b{font-weight:600;overflow-wrap:anywhere}
+.item small{display:block;color:var(--soft);font-size:14px;overflow-wrap:anywhere}
+.item .row+.row{margin-top:10px}
+.switch{position:relative;width:46px;min-height:28px;height:28px;padding:0;border-radius:99px;background:var(--fill);flex:none}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--soft);transition:left .15s}
+.switch[aria-checked=true]{background:var(--go);border-color:var(--go)}.switch[aria-checked=true]::after{left:21px;background:var(--ongo)}
+form.when{display:grid;gap:10px;margin-top:12px;background:var(--fill);border-radius:12px;padding:12px}
+form.when label{font-size:14px}
+.days{display:flex;flex-wrap:wrap;gap:6px}.days button{flex:1;padding:0 4px;min-width:42px}
+.days button[aria-pressed=true]{background:var(--go);border-color:var(--go);color:var(--ongo)}
+.empty{color:var(--soft)}.empty q{display:block;margin-top:10px;padding:12px;border-radius:12px;background:var(--fill);color:var(--ink);quotes:none}
+details summary{cursor:pointer;list-style:none}details summary::-webkit-details-marker{display:none}
+.steps{margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--fill);font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap;max-height:260px;overflow:auto}
+.state{font-size:14px;font-weight:600;color:var(--soft);white-space:nowrap}
+.state.running{color:var(--go)}.state.error{color:var(--hot)}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:min(560px,92vw);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;overflow-wrap:anywhere}
+#toast:empty{display:none}
+@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr) minmax(0,360px)}#activity{grid-column:1/-1}}
+@media(max-width:760px){header{flex-wrap:wrap;gap:8px 16px}#clock{order:3;flex-basis:100%}header select{min-width:140px}#device #shot{height:auto;width:min(100%,320px)}header,main,#alerts{padding-left:16px;padding-right:16px}main{grid-template-columns:minmax(0,1fr)}#stage{order:-1}button,input,select{min-height:44px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><h1>Phone Harness</h1><span id="clock" role="status"></span>
+<select id="language" aria-label="Language"><option value="pt">Português</option><option value="en">English</option><option value="es">Español</option></select></header>
+<div id="alerts" role="alert"></div>
+<main>
+  <div><section><h2 data-t="routines"></h2><ul id="routines"></ul></section></div>
+  <div id="stage">
+    <div class="tabs" id="phones"></div>
+    <div id="device"><div class="glass"><img id="shot" alt="" draggable="false"><i id="ring" hidden></i><div id="note" role="status"></div></div></div>
+    <div class="keys" id="keys"></div>
+    <form id="type"><input id="words" autocomplete="off"><button data-t="type"></button></form>
+    <p class="hint" data-t="touch"></p>
+  </div>
+  <div id="activity"><section><h2 data-t="history"></h2><ul id="runs"></ul></section></div>
+</main>
+<div id="toast" role="status"></div>
+<script nonce="{{nonce}}">
+{
+const WORDS={
+ pt:{routines:"Rotinas",history:"O que rodou",type:"Digitar",touch:"Clique para tocar, arraste para rolar, segure para pressionar.",words:"Texto para digitar no celular",
+  home:"Início",back:"Voltar",recents:"Recentes",enter:"Enter",delete:"Apagar",run:"Rodar agora",stop:"Parar",edit:"Horário",remove:"Excluir",sure:"Excluir mesmo?",save:"Salvar",cancel:"Cancelar",
+  at:"Horários (ex.: 09:00, 18:30)",every:"Ou repetir a cada (ex.: 30m, 2h)",daily:"todo dia",byhand:"só quando você mandar",each:"a cada",next:"Próxima",off:"Desligada",dismiss:"Dispensar",
+  running:"Rodando",done:"Concluída",error:"Falhou",stopped:"Parada",none:"Nada rodou ainda. Tudo o que seu agente fizer no celular aparece aqui.",script:"Tarefa do agente",steps:["passo","passos"],
+  empty:"Nenhuma rotina salva. Depois que seu agente fizer uma tarefa no celular, peça a ele:",ask:"Salve isso como uma rotina chamada Relatório, todo dia às 9h.",
+  nophone:"Nenhum celular conectado.\nLigue o cabo USB do Android ou abra o Espelhamento do iPhone.",offline:"Este celular não está conectado.",mirror:"Abra o Espelhamento do iPhone e conecte o celular.",loading:"Abrindo a tela…",
+  clock:"As rotinas estão ativas enquanto este painel estiver aberto.",clock2:"Outra janela está cuidando dos horários.",gone:"O painel foi fechado. Abra de novo com: phone-harness panel",sent:"Digitado",
+  days:["Seg","Ter","Qua","Qui","Sex","Sáb","Dom"],phone:"no"},
+ en:{routines:"Routines",history:"What ran",type:"Type",touch:"Click to tap, drag to scroll, hold to press.",words:"Text to type on the phone",
+  home:"Home",back:"Back",recents:"Recent",enter:"Enter",delete:"Delete",run:"Run now",stop:"Stop",edit:"Times",remove:"Delete",sure:"Really delete?",save:"Save",cancel:"Cancel",
+  at:"Times of day (such as 09:00, 18:30)",every:"Or repeat every (such as 30m, 2h)",daily:"every day",byhand:"only when you say so",each:"every",next:"Next",off:"Off",dismiss:"Dismiss",
+  running:"Running",done:"Done",error:"Failed",stopped:"Stopped",none:"Nothing has run yet. Whatever your agent does on the phone shows up here.",script:"Agent task",steps:["step","steps"],
+  empty:"No routines saved. Once your agent has done a task on the phone, ask it:",ask:"Save that as a routine called Report, every day at 9:00.",
+  nophone:"No phone connected.\nPlug in the Android's USB cable or open iPhone Mirroring.",offline:"This phone is not connected.",mirror:"Open iPhone Mirroring and connect the phone.",loading:"Opening the screen…",
+  clock:"Routines keep their time while this panel is open.",clock2:"Another window is keeping the routines' time.",gone:"The panel was closed. Open it again with: phone-harness panel",sent:"Typed",
+  days:["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],phone:"on"},
+ es:{routines:"Rutinas",history:"Lo que se ejecutó",type:"Escribir",touch:"Haz clic para tocar, arrastra para desplazar, mantén para presionar.",words:"Texto para escribir en el teléfono",
+  home:"Inicio",back:"Atrás",recents:"Recientes",enter:"Enter",delete:"Borrar",run:"Ejecutar",stop:"Detener",edit:"Horario",remove:"Eliminar",sure:"¿Eliminar?",save:"Guardar",cancel:"Cancelar",
+  at:"Horas (ej.: 09:00, 18:30)",every:"O repetir cada (ej.: 30m, 2h)",daily:"todos los días",byhand:"solo cuando tú lo pidas",each:"cada",next:"Próxima",off:"Apagada",dismiss:"Descartar",
+  running:"En curso",done:"Terminada",error:"Falló",stopped:"Detenida",none:"Aún no se ejecutó nada. Lo que tu agente haga en el teléfono aparece aquí.",script:"Tarea del agente",steps:["paso","pasos"],
+  empty:"No hay rutinas guardadas. Cuando tu agente termine una tarea en el teléfono, pídele:",ask:"Guarda eso como una rutina llamada Informe, todos los días a las 9:00.",
+  nophone:"Ningún teléfono conectado.\nConecta el cable USB del Android o abre Duplicación del iPhone.",offline:"Este teléfono no está conectado.",mirror:"Abre Duplicación del iPhone y conecta el teléfono.",loading:"Abriendo la pantalla…",
+  clock:"Las rutinas siguen su horario mientras este panel esté abierto.",clock2:"Otra ventana lleva el horario de las rutinas.",gone:"El panel se cerró. Ábrelo de nuevo con: phone-harness panel",sent:"Escrito",
+  days:["Lun","Mar","Mié","Jue","Vie","Sáb","Dom"],phone:"en"}};
+const DAYS=["mon","tue","wed","thu","fri","sat","sun"];
+const $=id=>document.getElementById(id);
+const el=(tag,set={},...kids)=>{const n=document.createElement(tag);for(const[k,v]of Object.entries(set)){if(k==="on")for(const[e,f]of Object.entries(v))n.addEventListener(e,f);else if(k in n&&k!=="form")n[k]=v;else n.setAttribute(k,v)}n.append(...kids.filter(k=>k!=null));return n};
+let T=WORDS.en,state=null,phone=null,editing=null,removing=null,bounds=null,can=[],shotUrl=null,toastTimer;
+const open=new Set();
+const toast=text=>{$("toast").textContent=text;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").textContent="",5000)};
+const time=s=>new Date(s*1000).toLocaleString(document.documentElement.lang,{weekday:"short",hour:"2-digit",minute:"2-digit"});
+
+async function post(what,body){
+  try{
+    const r=await fetch("/api/"+what,{method:"POST",headers:{"Content-Type":"application/json","X-Phone-Harness":"1"},body:JSON.stringify(body)});
+    const answer=await r.json();
+    if(!r.ok){toast(answer.error);return null}
+    refresh();return answer;
+  }catch{toast(T.gone);return null}
+}
+
+function speak(code){
+  T=WORDS[code]||WORDS.en;document.documentElement.lang=code;$("language").value=code;
+  for(const n of document.querySelectorAll("[data-t]"))n.textContent=T[n.dataset.t];
+  $("words").placeholder=T.words;$("words").setAttribute("aria-label",T.words);
+}
+
+const drawn={};
+function draw(name,data,make){           // redrawn only when it changed, so focus and clicks survive
+  const key=JSON.stringify([data,document.documentElement.lang]);
+  if(drawn[name]===key)return;drawn[name]=key;$(name).replaceChildren(...make());
+}
+
+const whenText=r=>r.every?`${T.each} ${r.every%60?r.every+" min":r.every/60+" h"}`:r.at?.length?`${r.at.join(", ")}, ${r.days?.length?r.days.map(d=>T.days[DAYS.indexOf(d)]).join(" "):T.daily}`:T.byhand;
+
+function whenForm(r){
+  const days=new Set(r.days?.length?r.days:DAYS);
+  const at=el("input",{value:(r.at||[]).join(", "),id:"at"}),every=el("input",{value:r.every?(r.every%60?r.every+"m":r.every/60+"h"):"",id:"every"});
+  return el("form",{className:"when",on:{submit:async e=>{e.preventDefault();
+      if(await post("schedule",{name:r.name,at:at.value,every:every.value.trim()||null,days:days.size===7?"":[...days].join(",")})){editing=null;render()}}}},
+    el("label",{htmlFor:"at"},T.at,at),
+    el("div",{className:"days"},...DAYS.map((d,i)=>el("button",{type:"button","aria-pressed":String(days.has(d)),on:{click:e=>{days.has(d)?days.delete(d):days.add(d);e.target.setAttribute("aria-pressed",days.has(d))}}},T.days[i]))),
+    el("label",{htmlFor:"every"},T.every,every),
+    el("div",{className:"row"},el("button",{className:"main"},T.save),el("button",{type:"button",on:{click:()=>{editing=null;render()}}},T.cancel)));
+}
+
+function routine(r){
+  const live=state.runs.find(x=>x.routine===r.name&&x.status==="running"),timed=r.every||r.at?.length;
+  return el("li",{className:"item"},
+    el("div",{className:"row"},
+      el("div",{},el("b",{},r.name),el("small",{},whenText(r)+(r.phone?` · ${T.phone} ${r.phone}`:"")),
+        timed?el("small",{},r.enabled?(r.next?`${T.next}: ${time(r.next)}`:""):T.off):null),
+      timed?el("button",{className:"switch",role:"switch","aria-checked":String(r.enabled),"aria-label":r.name,on:{click:()=>post("routine",{name:r.name,action:r.enabled?"off":"on"})}}):null),
+    el("div",{className:"row"},
+      live?el("button",{className:"hot",on:{click:()=>post("stop",{run:live.id})}},T.stop):el("button",{className:"main",on:{click:()=>post("routine",{name:r.name,action:"run"})}},T.run),
+      el("button",{on:{click:()=>{editing=editing===r.name?null:r.name;render()}}},T.edit),
+      el("button",{className:"quiet"+(removing===r.name?" hot":""),on:{click:()=>{if(removing===r.name){removing=null;post("routine",{name:r.name,action:"remove"})}else{removing=r.name;render()}}}},removing===r.name?T.sure:T.remove)),
+    editing===r.name?whenForm(r):null);
+}
+
+function run(x){
+  const long=Math.round((x.ended||state.now)-x.started),length=x.status==="running"||!x.ended?"":long<90?`${long}s`:`${Math.round(long/60)} min`;
+  const detail=[...x.steps.map(s=>`${s.helper}(${s.args})${s.error?"  ✕ "+s.error:""}`),x.error?"\n"+x.error:"",x.output?"\n"+x.output.trim():""].filter(Boolean).join("\n");
+  const d=el("details",{open:open.has(x.id),on:{toggle:e=>e.target.open?open.add(x.id):open.delete(x.id)}},
+    el("summary",{},el("div",{className:"row"},
+      el("div",{},el("b",{},x.routine||x.task||x.step||T.script),el("small",{},[time(x.started),length,x.step_count?`${x.step_count} ${T.steps[x.step_count===1?0:1]}`:""].filter(Boolean).join(" · "))),
+      el("span",{className:"state "+x.status},T[x.status]),
+      x.status==="running"?el("button",{className:"hot",on:{click:e=>{e.preventDefault();post("stop",{run:x.id})}}},T.stop):null)),
+    detail?el("div",{className:"steps",tabIndex:0},detail):null);
+  return el("li",{className:"item"},d);
+}
+
+function render(){
+  if(!state)return;
+  $("clock").textContent=state.keeping_time?T.clock:T.clock2;
+  if(!state.phones.some(p=>p.id===phone)){
+    phone=(state.phones.find(p=>p.state==="ready")||state.phones[0])?.id||null;clearShot();
+  }
+  draw("alerts",state.alerts,()=>state.alerts.map(a=>el("div",{className:"alert"},el("b",{},a.title),el("span",{},[a.routine,a.text].filter(Boolean).join(": ")),el("button",{on:{click:()=>post("alerts",{id:a.id})}},T.dismiss))));
+  draw("phones",[state.phones,phone],()=>state.phones.map(p=>el("button",{"aria-pressed":String(p.id===phone),on:{click:()=>{phone=p.id;clearShot();render();look()}}},el("i",{className:"dot"+(p.state==="ready"?" on":"")}),p.name)));
+  draw("keys",[can,phone],()=>["back","home","recents","enter","delete"].filter(k=>!["back","recents"].includes(k)||can.includes("nav."+k)).map(k=>el("button",{disabled:!phone,on:{click:()=>post("key",{phone,key:k}).then(look)}},T[k])));
+  draw("routines",[state.routines,state.runs.filter(r=>r.status==="running").map(r=>r.id),editing,removing],()=>state.routines.length?state.routines.map(routine):[el("li",{className:"empty"},T.empty,el("q",{},T.ask))]);
+  draw("runs",state.runs,()=>state.runs.length?state.runs.map(run):[el("li",{className:"empty"},T.none)]);
+  const p=state.phones.find(p=>p.id===phone);
+  if(!p)$("note").textContent=T.nophone;else if(p.state!=="ready")$("note").textContent=p.kind==="iphone"?T.mirror:T.offline;else if(!shotUrl&&!$("note").textContent)$("note").textContent=T.loading;
+  ring();
+}
+
+function ring(){                          // where the last tap of a live run went
+  const live=state?.runs.find(r=>r.status==="running"&&r.phone===phone&&r.point),r=$("ring");
+  r.hidden=!(live&&bounds);if(r.hidden)return;
+  r.style.left=100*(live.point.x-bounds.x)/bounds.w+"%";r.style.top=100*(live.point.y-bounds.y)/bounds.h+"%";
+}
+function clearShot(){if(shotUrl)URL.revokeObjectURL(shotUrl);shotUrl=bounds=null;can=[];$("shot").removeAttribute("src");$("device").classList.remove("live");$("note").textContent=""}
+
+let asking=false;
+async function refresh(){
+  if(asking)return;asking=true;
+  try{const r=await fetch("/api/state");if(!r.ok)throw 0;const s=await r.json();if(!state||s.language!==state.language)speak(s.language);state=s;render()}
+  catch{$("clock").textContent=T.gone}
+  asking=false;
+}
+let looking=false;
+async function look(){
+  if(looking||document.hidden||!phone||state?.phones.find(p=>p.id===phone)?.state!=="ready")return;
+  looking=true;const asked=phone;
+  try{
+    const r=await fetch("/api/screen?phone="+encodeURIComponent(asked));
+    if(asked===phone){
+      if(r.ok){
+        const url=URL.createObjectURL(await r.blob()),old=shotUrl;
+        shotUrl=url;bounds=JSON.parse(r.headers.get("X-Phone-Bounds"));can=r.headers.get("X-Phone-Can").split(",");
+        $("shot").src=url;$("device").classList.add("live");$("device").classList.toggle("wide",bounds.w>bounds.h);$("note").textContent="";if(old)URL.revokeObjectURL(old);render();
+      }else{clearShot();$("note").textContent=(await r.json()).error}
+    }
+  }catch{}
+  looking=false;
+}
+
+const glass=document.querySelector(".glass");let from=null;
+const at=e=>{const b=$("shot").getBoundingClientRect();return{x:Math.min(1,Math.max(0,(e.clientX-b.left)/b.width)),y:Math.min(1,Math.max(0,(e.clientY-b.top)/b.height)),t:Date.now()}};
+glass.addEventListener("pointerdown",e=>{if(shotUrl&&e.button===0){from=at(e);glass.setPointerCapture(e.pointerId)}});
+glass.addEventListener("pointercancel",()=>from=null);
+glass.addEventListener("pointerup",e=>{
+  if(!from)return;const a=from,b=at(e);from=null;
+  if(Math.hypot(b.x-a.x,(b.y-a.y)*2)>.06)post("drag",{phone,x1:a.x,y1:a.y,x2:b.x,y2:b.y}).then(look);
+  else post(b.t-a.t>600?"press":"tap",{phone,x:a.x,y:a.y}).then(look);
+});
+$("type").addEventListener("submit",async e=>{e.preventDefault();const text=$("words").value;if(text&&phone&&await post("text",{phone,text})){$("words").value="";toast(T.sent);look()}});
+$("language").addEventListener("change",e=>{speak(e.target.value);post("language",{language:e.target.value})});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){refresh();look()}});
+speak((navigator.language||"en").slice(0,2) in WORDS?navigator.language.slice(0,2):"en");
+refresh().then(look);setInterval(()=>{if(!document.hidden)refresh()},2000);setInterval(look,1200);
+}
+</script>
+</body>
+</html>

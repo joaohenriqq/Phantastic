@@ -327,5 +327,79 @@ class ResolvePrimary(unittest.TestCase):
         self.assertNotIn("no-adb", str(cm.exception))
 
 
+class SideBySide(unittest.TestCase):
+    """What one process sends to which phone, and in how many trips."""
+
+    def setUp(self):
+        self.sent = []
+
+        def run(*args, serial=None, **_):
+            self.sent.append((serial or os.environ.get("ANDROID_SERIAL"), args[-1]))
+            return self.answers.get(args[-1], "")
+        self.answers = {}
+        for patch in (unittest.mock.patch.object(android_mod, "_run", side_effect=run),
+                      unittest.mock.patch("phone_harness.cloud.attached", return_value=None),
+                      unittest.mock.patch.object(android_mod.time, "sleep"),
+                      unittest.mock.patch.dict(os.environ)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        for name in ("ANDROID_SERIAL", "PHONE_HARNESS_PHONE"):
+            os.environ.pop(name, None)
+
+    def test_two_phones_held_at_once_each_get_their_own(self):
+        a, b = Android(serial="A1"), Android(serial="B2")
+        a._sh("one")
+        b._sh("two")
+        a._sh("three")
+        self.assertEqual(self.sent, [("A1", "one"), ("B2", "two"), ("A1", "three")])
+        self.assertNotIn("ANDROID_SERIAL", os.environ)
+
+    def test_awake_and_unlocked_is_one_trip(self):
+        self.answers = {"dumpsys power | grep -m1 mWakefulness= && dumpsys window | grep -m1 isKeyguardShowing":
+                        "mWakefulness=Awake\nisKeyguardShowing=true"}
+        self.assertEqual(Android(serial="A1")._screen_status(), (True, True))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_name_that_is_not_there_never_becomes_another_phone(self):
+        os.environ["PHONE_HARNESS_PHONE"] = "tablet"
+        with unittest.mock.patch.object(android_mod, "_load", return_value={"phones": {"pixel-7": {"serial": "A1"}}}), \
+                unittest.mock.patch.object(android_mod, "_attached", return_value=[("A1", "device", "usb")]), \
+                self.assertRaisesRegex(android_mod.PrimaryUnreachable, "No Android phone is called 'tablet'"):
+            Android()._resolve()
+
+
+class Accents(unittest.TestCase):
+    def test_the_helper_keyboard_types_them_and_the_owners_comes_back(self):
+        phone = Recorded(installed=["com.android.adbkeyboard"])
+        answers = phone._sh
+        phone._sh = lambda cmd, timeout=60: answers(cmd) or (
+            "com.google/.Keyboard\n" if "default_input_method" in cmd else "")
+        with unittest.mock.patch.object(android_mod.time, "sleep"):
+            phone._input_text("Ol\u00e1\n\U0001f600")
+        typed = [c for c in phone.sent if c.startswith("am broadcast")]
+        self.assertEqual([c.split()[-1] for c in typed], ["T2zDoQ==", "8J+YgA=="])
+        self.assertEqual(phone.sent[-1], "ime set com.google/.Keyboard")
+
+    def test_the_owners_keyboard_comes_back_after_a_failure_too(self):
+        phone = Recorded(installed=["com.android.adbkeyboard"])
+        answers = phone._sh
+
+        def sh(cmd, timeout=60):
+            answers(cmd)
+            if cmd.startswith("am broadcast"):
+                raise RuntimeError("unplugged")
+            return "package:com.android.adbkeyboard" if cmd.startswith("pm") else (
+                "com.google/.Keyboard" if "default_input_method" in cmd else "")
+        phone._sh = sh
+        with unittest.mock.patch.object(android_mod.time, "sleep"), self.assertRaises(RuntimeError):
+            phone._input_text("\u00e1")
+        self.assertEqual(phone.sent[-1], "ime set com.google/.Keyboard")
+
+    def test_portuguese_app_names(self):
+        phone = Recorded(installed=["com.android.settings", "com.nu.production"])
+        self.assertEqual(phone._apps_launch("Configura\u00e7\u00f5es"), "com.android.settings")
+        self.assertEqual(phone._apps_launch("Nubank"), "com.nu.production")
+
+
 if __name__ == "__main__":
     unittest.main()

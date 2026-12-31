@@ -28,6 +28,7 @@ still "pixel-8". The first phone paired over Wi-Fi becomes the primary;
 everything.
 """
 import argparse
+import base64
 import importlib.util
 import os
 import re
@@ -38,7 +39,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from . import config
@@ -70,6 +73,20 @@ def _input_text_command(chunk):
 
 def _adb_bin():
     return str(config.get("android.adb"))
+
+
+def _plain(name):
+    """A name reduced to what app ids are made of: "Configurações" -> "configuracoes"."""
+    name = unicodedata.normalize("NFKD", name)
+    return re.sub(r"[^a-z0-9]+", "", "".join(c for c in name if not unicodedata.combining(c)).lower())
+
+
+# `adb shell input text` types what a US keyboard has: no accents, no emoji.
+# ADBKeyBoard (github.com/senzhk/ADBKeyBoard) is a small open-source keyboard
+# that takes any text over adb. It is used when the owner has installed it and
+# never installed for them.
+_ADB_KEYBOARD = "com.android.adbkeyboard"
+_ADB_KEYBOARD_IME = _ADB_KEYBOARD + "/.AdbIME"
 
 # input.keys names -> Android keycodes. Modifier chords are not a thing
 # `input keyevent` can express, so combos raise rather than half-work.
@@ -103,13 +120,52 @@ _APP_IDS = {
     "phone": ("com.google.android.dialer", "com.android.dialer"),
     "clock": ("com.google.android.deskclock", "com.android.deskclock"),
     "files": ("com.google.android.documentsui", "com.android.documentsui"),
+    "settings": ("com.android.settings",),
+    "camera": ("com.google.android.GoogleCamera", "com.sec.android.app.camera", "com.android.camera",
+               "com.android.camera2"),
+    "calculator": ("com.google.android.calculator", "com.sec.android.app.popupcalculator",
+                   "com.android.calculator2"),
+    "calendar": ("com.google.android.calendar", "com.samsung.android.calendar", "com.android.calendar"),
+    "contacts": ("com.google.android.contacts", "com.samsung.android.app.contacts", "com.android.contacts"),
+    "photos": ("com.google.android.apps.photos", "com.sec.android.gallery3d"),
+    "gallery": ("com.sec.android.gallery3d", "com.google.android.apps.photos", "com.android.gallery3d"),
+    "whatsappbusiness": ("com.whatsapp.w4b",),
+    "nubank": ("com.nu.production",),
+    "mercadolivre": ("com.mercadolibre",), "mercadolibre": ("com.mercadolibre",),
+    "magalu": ("com.luizalabs.mlapp",),
+    "globoplay": ("com.globo.globotv",),
+    "bancodobrasil": ("br.com.bb.android",),
 }
+
+# The same apps by the names a Portuguese or Spanish phone shows (see _plain).
+_APP_IDS.update({alias: _APP_IDS[name] for alias, name in {
+    "configuracoes": "settings", "ajustes": "settings", "configuracion": "settings",
+    "calculadora": "calculator", "agenda": "calendar", "calendario": "calendar",
+    "contatos": "contacts", "contactos": "contacts", "fotos": "photos", "galeria": "gallery",
+    "mensagens": "messages", "mensajes": "messages", "telefone": "phone", "telefono": "phone",
+    "relogio": "clock", "reloj": "clock", "arquivos": "files", "archivos": "files",
+    "mapas": "googlemaps", "maps": "googlemaps",
+}.items()})
 
 
 # --- adb, without a device yet -----------------------------------------------
 
-def _run(*args, binary=False, timeout=60, check=True):
-    r = subprocess.run([_adb_bin(), *args], capture_output=True, timeout=timeout)
+class AdbMissing(RuntimeError, FileNotFoundError):
+    """Android's own command line tool is not on this computer."""
+
+    def __str__(self):
+        return (f"{_adb_bin()} is not installed, so no Android phone can be reached. "
+                "`phone-harness doctor` says how to add it.")
+
+
+def _run(*args, binary=False, timeout=60, check=True, serial=None):
+    """Run adb. `serial` names the phone for this one command, in place of the
+    ANDROID_SERIAL this whole process shares."""
+    extra = {"env": {**os.environ, "ANDROID_SERIAL": serial}} if serial else {}
+    try:
+        r = subprocess.run([_adb_bin(), *args], capture_output=True, timeout=timeout, **extra)
+    except FileNotFoundError:
+        raise AdbMissing() from None
     if check and r.returncode != 0:
         err = (r.stderr or r.stdout).decode(errors="replace").strip()
         raise RuntimeError(f"adb {' '.join(args)} failed: {err}")
@@ -207,11 +263,14 @@ class PrimaryUnreachable(RuntimeError):
 
 
 class Android(Backend):
+    """One Android phone. With `serial`, that phone and no other: two of these
+    can be held side by side. Without, the phone this process is set to."""
+
     name = "android"
+    _pin = None                         # this instance's own adb id, when it has one
 
     def __init__(self, serial=None):
-        if serial:
-            os.environ["ANDROID_SERIAL"] = serial
+        self._pin = serial or None
         self._bounds = None
         self._motionevents = None       # does this phone's `input` know motionevent?
         self._tree_busy_until = 0.0     # after "could not get idle state": read pixels
@@ -227,20 +286,25 @@ class Android(Backend):
         if not self._resolved and self._resolve() is None:
             self._session_require()               # raises with the physical step
         from . import cloud
+        pinned = {"serial": self._pin} if self._pin else {}
         rented = cloud.attached("adb")
-        if not rented or os.environ.get("ANDROID_SERIAL") != cloud.serial_of(rented):
-            return _run(*args, binary=binary, timeout=timeout)
+        if not rented or self._serial() != cloud.serial_of(rented):
+            return _run(*args, binary=binary, timeout=timeout, **pinned)
         # A rented phone is reached over the internet, and every new connection
         # to it starts locked (commands answer "locked"): reconnect once, and
         # only then is a failure real.
         try:
-            out = _run(*args, binary=binary, timeout=timeout)
+            out = _run(*args, binary=binary, timeout=timeout, **pinned)
             if out.strip() not in ("locked", b"locked"):
                 return out
         except RuntimeError:
             pass
         cloud.ensure_connected(rented)
-        return _run(*args, binary=binary, timeout=timeout)
+        return _run(*args, binary=binary, timeout=timeout, **pinned)
+
+    def _serial(self):
+        """The adb id this instance drives, once one is known."""
+        return self._pin or os.environ.get("ANDROID_SERIAL")
 
     def _sh(self, cmd, timeout=60):
         return self._adb("shell", cmd, timeout=timeout)
@@ -251,30 +315,42 @@ class Android(Backend):
         """Pin ANDROID_SERIAL to one ready device. Returns the adb id, or
         None when no phone is configured and none is plugged in.
 
-        Order: the user's explicit ANDROID_SERIAL; then a phone rented with
+        Order: this instance's own serial; the phone named by `--phone NAME`
+        (PHONE_HARNESS_PHONE), and only that one; the user's explicit
+        ANDROID_SERIAL; then a phone rented with
         `phone-harness cloud start`; then, when a primary is saved, only that
         phone. A different paired or mDNS phone is not a stand-in: if the
         primary cannot be reached this raises. When no primary is configured,
         a USB phone wins, then a live Wi-Fi link, then any paired phone mDNS
         can see.
         """
-        if os.environ.get("ANDROID_SERIAL"):
+        if self._pin:
+            self._resolved = True
+            return self._pin
+        named = os.environ.get("PHONE_HARNESS_PHONE")
+        if os.environ.get("ANDROID_SERIAL") and not named:
             self._resolved = True
             return os.environ["ANDROID_SERIAL"]
         from . import cloud
-        rented = cloud.attached("adb")
+        rented = None if named else cloud.attached("adb")
         if rented:
             # Not remembered below: its address is reused by other phones.
             os.environ["ANDROID_SERIAL"] = cloud.ensure_connected(rented)
             self._resolved = True
             return os.environ["ANDROID_SERIAL"]
         cfg = _load()
-        primary_name = cfg.get("primary") or ""
+        if named and named not in (cfg.get("phones") or {}):
+            # "Pixel 7" for pixel-7, else the adb id or model of one plugged in.
+            named = next((k for k in cfg.get("phones") or {} if _plain(k) == _plain(named)), named)
+        primary_name = named or cfg.get("primary") or ""
         primary = (cfg.get("phones") or {}).get(primary_name, {}) if primary_name else {}
         known = {p.get("serial") for p in (cfg.get("phones") or {}).values()}
 
         def finish(chosen):
-            os.environ["ANDROID_SERIAL"] = chosen
+            if named:
+                self._pin = chosen
+            else:
+                os.environ["ANDROID_SERIAL"] = chosen
             self._resolved = True
             try:
                 _remember(cfg, _prop(chosen, "ro.serialno"),
@@ -284,6 +360,15 @@ class Android(Backend):
                 pass
             return chosen
 
+        if named and named not in (cfg.get("phones") or {}):
+            ready = [a for a, state, _ in _attached() if state == "device"]
+            here = [a for a in ready if a == named] or [
+                a for a in ready if _plain(_prop(a, "ro.product.model")) == _plain(named)]
+            if len(here) == 1:
+                return finish(here[0])
+            raise PrimaryUnreachable(
+                f"No Android phone is called {named!r}. Known: "
+                f"{', '.join(cfg.get('phones') or {}) or 'none'} (`phone-harness android`).")
         if primary_name:
             serial = primary.get("serial")
             chosen = _ready_id_for_serial(serial) if serial else None
@@ -297,7 +382,7 @@ class Android(Backend):
                 chosen = _ready_id_for_serial(serial)
             if chosen is None:
                 raise PrimaryUnreachable(
-                    f"The primary Android phone {primary_name!r} is unreachable. "
+                    f"The {'' if named else 'primary '}Android phone {primary_name!r} is unreachable. "
                     "This did not connect to another phone.")
             return finish(chosen)
 
@@ -328,12 +413,12 @@ class Android(Backend):
     # --- awake and unlocked? -----------------------------------------------
 
     def _screen_status(self):
-        """(awake, locked) from two dumpsys reads, ~0.2s. adb happily taps a
-        lock screen and dumps its PIN pad; nothing errors — so we ask."""
-        awake = "Awake" in self._sh("dumpsys power | grep -m1 mWakefulness=")
-        locked = "isKeyguardShowing=true" in self._sh(
-            "dumpsys window | grep -m1 isKeyguardShowing")
-        return awake, locked
+        """(awake, locked) from two dumpsys reads in one trip to the phone.
+        adb happily taps a lock screen and dumps its PIN pad; nothing errors —
+        so we ask."""
+        out = self._sh("dumpsys power | grep -m1 mWakefulness= && "
+                       "dumpsys window | grep -m1 isKeyguardShowing")
+        return "Awake" in out, "isKeyguardShowing=true" in out
 
     def _gate(self):
         """Refuse to drive a phone that is asleep or locked. Waking it is
@@ -380,7 +465,7 @@ class Android(Backend):
             return None
         self._bounds = {"x": 0, "y": 0, "w": int(m.group(1)),
                         "h": int(m.group(2)),
-                        "id": os.environ.get("ANDROID_SERIAL")}
+                        "id": self._serial()}
         return self._bounds
 
     def _screen_require(self):
@@ -396,6 +481,14 @@ class Android(Backend):
         with open(path, "wb") as f:
             f.write(png)
         return path, bounds
+
+    def _screen_digest(self):
+        """A fingerprint of what is on screen, computed on the phone: the
+        picture itself never crosses USB or Wi-Fi."""
+        out = self._sh("screencap | md5sum").split()
+        if not out or not re.fullmatch(r"[0-9a-f]{32}", out[0]):
+            raise Unsupported("this phone has no md5sum")
+        return out[0]
 
     def _screen_text(self, min_confidence=0.3):
         """From the accessibility tree: exact strings, exact boxes. When the
@@ -503,8 +596,25 @@ class Android(Backend):
         self._sh(f"input keyevent KEYCODE_{code}")
 
     def _input_text(self, s, delay=0.03, keystrokes=False):
-        """Send newlines and backspaces as keyevents and type each text chunk in order."""
+        """Send newlines and backspaces as keyevents and type each text chunk in order.
+        Accents and emoji go through ADBKeyBoard when the phone has it."""
         self._gate()
+        if s.isascii():
+            return self._type_chunks(s, lambda chunk: self._sh(_input_text_command(chunk)))
+        if _ADB_KEYBOARD in self._apps_list():
+            with self._adb_keyboard():
+                return self._type_chunks(s, self._broadcast_text)
+        try:
+            self._type_chunks(s, lambda chunk: self._sh(_input_text_command(chunk)))
+        except RuntimeError as e:
+            odd = "".join(dict.fromkeys(c for c in s if not c.isascii()))[:20]
+            raise RuntimeError(
+                f"this Android phone cannot type {odd!r} over adb, which only has plain keys. "
+                "Install the ADBKeyBoard app on the phone (github.com/senzhk/ADBKeyBoard) and "
+                "retry: type_text then types accents and emoji and puts the usual keyboard "
+                f"back. Part of the text may already be in the field. ({e})") from e
+
+    def _type_chunks(self, s, type_chunk):
         for i, line in enumerate(s.split("\n")):
             if i:
                 self._sh("input keyevent KEYCODE_ENTER")
@@ -512,7 +622,27 @@ class Android(Backend):
                 if j:
                     self._sh("input keyevent KEYCODE_DEL")
                 if chunk:
-                    self._sh(_input_text_command(chunk))
+                    type_chunk(chunk)
+
+    @contextmanager
+    def _adb_keyboard(self):
+        """ADBKeyBoard as the keyboard for the length of the body, then the one
+        the owner uses."""
+        usual = self._sh("settings get secure default_input_method").strip()
+        if usual == _ADB_KEYBOARD_IME:
+            yield
+            return
+        try:
+            self._sh(f"ime enable {_ADB_KEYBOARD_IME} && ime set {_ADB_KEYBOARD_IME}")
+            time.sleep(0.6)                    # the field binds to the new keyboard
+            yield
+        finally:
+            if usual and usual != "null":
+                self._sh(f"ime set {shlex.quote(usual)}")
+
+    def _broadcast_text(self, chunk):
+        payload = base64.b64encode(chunk.encode("utf-8")).decode("ascii")
+        self._sh(f"am broadcast -a ADB_INPUT_B64 --es msg {shlex.quote(payload)}")
 
     # --- navigation ---------------------------------------------------------
 
@@ -539,7 +669,7 @@ class Android(Backend):
         tapped like a person would. Returns the package launched."""
         self._gate()
         pkgs = self._apps_list(include_system=True)
-        want = re.sub(r"[^a-z0-9]+", "", name.lower())
+        want = _plain(name)
         pkg = name if name in pkgs else next(
             (p for p in _APP_IDS.get(want, ()) if p in pkgs), None)
         if pkg is None:
@@ -567,7 +697,7 @@ class Android(Backend):
     def _launch_by_label(self, name):
         """Tap the icon labelled `name` on the home screen, else in the app
         drawer. -> the package that came to the front, or None."""
-        want = name.strip().lower()
+        want = _plain(name) or name.strip().lower()
         self._nav_home()
         launcher = self._apps_current()
         for opened_drawer in (False, True):
@@ -581,7 +711,8 @@ class Android(Backend):
             except RuntimeError:
                 continue
             for n in nodes:
-                if (n["text"] or n["desc"]).strip().lower() == want:
+                label = n["text"] or n["desc"]
+                if (_plain(label) or label.strip().lower()) == want:
                     self._sh(f"input tap {n['x']} {n['y']}")
                     for _ in range(20):
                         time.sleep(0.25)
@@ -692,7 +823,8 @@ class Android(Backend):
         never idles — a playing video, some Settings pages — answers that
         every time, so it is asked once and remembered. Other failures (a
         transition mid-dump, a truncated tree) are retried briefly."""
-        self._screen_require()
+        if not self._resolved:
+            self._screen_require()                 # raises with the physical step
         self._gate()
         last = None
         for i in range(3):
@@ -719,6 +851,7 @@ class Android(Backend):
                 last = str(e)
                 time.sleep(0.5 * (i + 1))          # 0.5, 1s: a transition settles
         else:
+            self._screen_require()                 # a phone that went away says so
             raise RuntimeError(f"uiautomator dump failed: {last}")
         nodes = []
         for el in root.iter("node"):

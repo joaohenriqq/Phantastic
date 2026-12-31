@@ -8,7 +8,7 @@ import time
 import types
 from pathlib import Path
 
-from . import telemetry
+from . import journal, telemetry
 from .term import Parser
 
 
@@ -24,6 +24,7 @@ def _usage():
 
 Commands:
 {iphone}  phone-harness --session SID <<'PY'   pin one cloud phone for this process
+  phone-harness --phone NAME <<'PY'    pin one phone on the desk: iphone, or an Android's name
   phone-harness --version, -V           print phone-harness <version>
   phone-harness --doctor [ios|android]   diagnose the phone the helpers would drive
   phone-harness doctor [ios|android]     same diagnosis as --doctor
@@ -32,6 +33,10 @@ Commands:
   phone-harness cloud ...   start a catalog phone: `cloud login`, `cloud ls`, `cloud start [PHONE]`
   phone-harness imessage ...  a cloud iPhone's iMessages, short for `cloud imessage ...`:
                               `imessage watch` prints each text that arrives as a line of JSON
+  phone-harness routine ... save a script under a name, run it, give it a time
+  phone-harness panel       the phones, routines and history in your browser, on this computer
+  phone-harness history     what ran, kept on this computer
+  phone-harness mcp         give your own phone to Claude or any MCP client
   phone-harness config ...  settings: `config set platform android`
   phone-harness update      update this install: uv tool upgrade, git pull, or the pip command
 
@@ -107,11 +112,12 @@ def _traced(name, fn):
         entry = {"helper": name, "args": _step_args(args, kwargs)}
         if len(_helper_trace) < _MAX_TRACED_STEPS:
             _helper_trace.append(entry)
+        kept = journal.current.add(name, journal.step_args(name, args, kwargs)) if journal.current else {}
         step_start = time.monotonic()
         try:
             return fn(*args, **kwargs)
         except BaseException as exc:
-            entry["error"] = str(exc)[:300]
+            entry["error"] = kept["error"] = str(exc)[:300]
             raise
         finally:
             entry["duration_seconds"] = round(time.monotonic() - step_start, 3)
@@ -198,7 +204,7 @@ def _telemetry_command(args):
         return "version"
     if first in {"--doctor", "doctor"}:
         return "doctor"
-    if first in {"android", "cloud", "config", "skill", "update"}:
+    if first in {"android", "cloud", "config", "skill", "update", *_LOCAL}:
         return first
     return "usage"
 
@@ -275,6 +281,8 @@ def main():
         _run(args)
     except SystemExit as exc:
         code = _exit_code(exc.code)
+        _end_run("error" if code else "done", exc.code if isinstance(exc.code, str) else
+                 f"exit code {code}" if code else None, stdout_tail.tail)
         telemetry.capture_cli_event(
             action="error" if code else "completed",
             **invocation,
@@ -291,7 +299,11 @@ def main():
             error_message=str(exc.code) if isinstance(exc.code, str) else (stderr_tail.tail.strip() or None) if code else None,
         )
         raise
+    except KeyboardInterrupt:
+        _end_run("stopped", None, stdout_tail.tail)
+        raise
     except Exception as exc:
+        _end_run("error", exc, stdout_tail.tail)
         telemetry.capture_cli_event(
             action="error",
             **invocation,
@@ -311,6 +323,7 @@ def main():
     finally:
         sys.stderr = stderr_tail._wrapped
         sys.stdout = stdout_tail._wrapped
+    _end_run("done", None, stdout_tail.tail)
     telemetry.capture_cli_event(
         action="completed",
         **invocation,
@@ -325,6 +338,13 @@ def main():
         exit_code=0,
         waitlist_shown=_waitlist_shown(),
     )
+
+
+def _end_run(status, error, output):
+    """Close this process's history entry, if it ran a script."""
+    if journal.current is not None:
+        journal.current.end(status, error, output)
+        journal.current = None
 
 
 def _take_session(args):
@@ -345,10 +365,36 @@ def _take_session(args):
     return out
 
 
-# These three parse their own argv, including --help. A leading --help is
+def pin_phone(name, env=None):
+    """Set `env` (this process's) to one phone on the desk: 'iphone', or an
+    Android's name from `phone-harness android` or its adb id. Named like
+    this, an attached cloud phone or another Android is never used instead."""
+    env = os.environ if env is None else env
+    env.pop("PHONE_HARNESS_SESSION", None)
+    env.pop("ANDROID_SERIAL", None)
+    env.pop("PHONE_HARNESS_PHONE", None)
+    if name.lower() in ("iphone", "ios"):
+        env["PHONE_HARNESS_PLATFORM"] = "ios"
+    else:
+        env["PHONE_HARNESS_PLATFORM"] = "android"
+        env["PHONE_HARNESS_PHONE"] = name
+
+
+def _take_phone(args):
+    """`--phone NAME` before a script. Commands have no use for it."""
+    if args[:1] != ["--phone"]:
+        return args
+    if len(args) < 2:
+        sys.exit("--phone needs a name: iphone, or an Android's name from `phone-harness android`")
+    pin_phone(args[1])
+    return args[2:]
+
+
+# These parse their own argv, including --help. A leading --help is
 # the top-level parser, so only a bare command name takes this path.
 # --version is handled before this, in any position.
-_OWNED = {"android", "cloud", "config"}
+_LOCAL = {"routine", "history", "panel", "mcp"}
+_OWNED = {"android", "cloud", "config", *_LOCAL}
 
 
 def _version_text():
@@ -370,7 +416,7 @@ def _build_parser():
     # Hidden alias of `doctor`. Help stays on the `doctor` subcommand.
     parser.add_argument("--doctor", nargs="?", const="", default=None, metavar="PLATFORM",
                         help=argparse.SUPPRESS)
-    commands = "doctor,skill,config,update,cloud,android"
+    commands = "doctor,skill,config,update,cloud,android,routine,panel,history,mcp"
     if sys.platform in ("win32", "linux"):
         commands += ",iphone"
     sub = parser.add_subparsers(
@@ -433,6 +479,13 @@ def _build_parser():
         help="pair, connect, or choose an Android phone",
         add_help=False,
     ).add_argument("rest", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+
+    for name, about in (("routine", "save a script, run it by name, give it a time"),
+                        ("panel", "phones, routines and history in your browser"),
+                        ("history", "what ran, kept on this computer"),
+                        ("mcp", "your own phone as tools for Claude or any MCP client")):
+        sub.add_parser(name, help=about, add_help=False).add_argument(
+            "rest", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     return parser, {"doctor": doctor, "skill": skill}
 
 
@@ -447,6 +500,14 @@ def _dispatch_owned(name, rest):
         from .android import cli
     elif name == "cloud":
         from .cloud import cli
+    elif name == "routine":
+        from .routines import cli
+    elif name == "history":
+        from .journal import cli
+    elif name == "panel":
+        from .panel import cli
+    elif name == "mcp":
+        from .mcp_server import cli
     else:
         from .config import cli
     sys.exit(cli(rest))
@@ -454,6 +515,9 @@ def _dispatch_owned(name, rest):
 
 # Agent integrations that run model-written scripts behind an approval prompt.
 _SCRIPT_CLIENTS = ("hermes", "openclaw")
+
+
+_PHONE_ERRORS = {("phone_harness.transport", "Unsupported"), ("phone_harness.guard", "HumanNeeded")}
 
 
 def _host_reaching(value):
@@ -464,12 +528,13 @@ def _host_reaching(value):
     _SCRIPT_CLIENTS PH_CLIENT those are left out, so ``importlib.import_module("os")``
     and ``Path.home()`` are not sitting in the script. Path instances are left
     out too: ``Path.home`` works on them, and ``read_text`` reads this computer.
-    Unsupported stays. It is the phone error scripts catch, not a way off the phone.
+    Unsupported and HumanNeeded stay. They are the phone errors scripts catch, not a way
+    off the phone.
     """
     if isinstance(value, types.ModuleType):
         return True
     if isinstance(value, type):
-        return not (value.__module__ == "phone_harness.transport" and value.__name__ == "Unsupported")
+        return (value.__module__, value.__name__) not in _PHONE_ERRORS
     if isinstance(value, Path):
         return True
     return False
@@ -500,13 +565,42 @@ def _exec_script():
     code = sys.stdin.read()
     if not code.strip():
         sys.exit(USAGE)
-    from . import helpers
-    _phone_name = getattr(helpers.phone, "name", None)
-    exec(code, _script_globals())
+    if journal.enabled():
+        journal.current = journal.Run(code, _intents(code)).begin()
+    lock = journal.phone_lock(journal.phone_key())
+    _take_turn(lock)
+    try:
+        from . import helpers
+        _phone_name = getattr(helpers.phone, "name", None)
+        exec(code, _script_globals())
+    finally:
+        lock.release()
+
+
+def _take_turn(lock):
+    """One script on a phone at a time. A routine waits its turn; a script
+    someone is watching only says that it is sharing."""
+    try:
+        if lock.acquire():
+            return
+    except OSError:                     # no place for a lock: carry on as before there were any
+        return
+    if not os.environ.get("PHONE_HARNESS_ROUTINE"):
+        print("phone-harness: another script is using this phone right now; "
+              "`phone-harness history` shows it.", file=sys.stderr)
+        return
+    from . import config
+    minutes = float(config.get("routines.wait_minutes"))
+    deadline = time.monotonic() + 60 * minutes
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        if lock.acquire():
+            return
+    sys.exit(f"the phone was still in use after {minutes:g} minutes")
 
 
 def _run(args):
-    args = _long_form(_take_session(list(args)))
+    args = _long_form(_take_phone(_take_session(list(args))))
     if any(tok in {"-V", "--version"} for tok in args):
         print(_version_text())
         sys.exit(0)

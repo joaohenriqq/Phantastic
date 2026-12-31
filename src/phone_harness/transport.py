@@ -12,8 +12,12 @@ nothing in common — so the shared layer is this vocabulary instead.
     screen.capture      path=None       -> (png_path, bounds)
     screen.bounds                       -> {x, y, w, h, id} or None
     screen.require                      -> bounds, or raise
+    screen.digest                       -> str, the same while the picture is the same
     screen.text         min_confidence  -> [{text, confidence, source, x, y, w, h}]
     screen.text_pixels  min_confidence  -> same, forced through pixel OCR
+
+        screen.digest is there where the phone can compute it without sending
+        the picture. Without it a caller compares captures.
 
         screen.text is the load-bearing op. iOS answers with Vision OCR over a
         capture; a device with an accessibility tree answers from the tree.
@@ -109,7 +113,7 @@ class Unsupported(RuntimeError):
 
 
 OP_NAMES = (
-    "screen.capture", "screen.bounds", "screen.require",
+    "screen.capture", "screen.bounds", "screen.require", "screen.digest",
     "screen.text", "screen.text_pixels",
     "input.tap", "input.press", "input.drag", "input.scroll",
     "input.keys", "input.text",
