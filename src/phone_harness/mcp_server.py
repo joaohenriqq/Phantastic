@@ -76,6 +76,26 @@ TOOLS = [
     _tool("phone_ask_owner", "Hand the phone to its owner for something only they may do: a captcha, a password, a code, "
           "Face ID, a payment. Notifies them and waits until they are done.",
           {"reason": _S, "timeout": _with(_N, "seconds, default 300")}, ["reason"]),
+    _tool("phone_extract_screen",
+          "This whole screen as structured data in one pass: text rows, prices, menu items, and the product photos as "
+          "crop boxes. Faster than reading the screen text then screenshotting: one capture, no scrolling.",
+          {"photos": _with({"type": "boolean"}, "find product photos too, default true")}, [], reads=True),
+    _tool("phone_extract_list",
+          "Read a whole scrollable list or menu (iFood, 99Food, a catalog) in one call: extracts every screen, scrolls "
+          "with overlap, drops repeats and stops when the list ends. Returns the unique items and their photos. "
+          "Use directory to save the photos and a JSON file.",
+          {"screens": _with(_I, "how many screens at most, default 8"),
+           "directory": _with(_S, "folder to save photos and JSON in"),
+           "photos": _with({"type": "boolean"}, "find product photos too, default true")}, [], reads=True),
+    _tool("phone_slide_align",
+          "Solve a slider captcha: find the notch with slide_match, then drag the piece onto it along a natural "
+          "curved path. Optional piece/background boxes from a screenshot are in pixel coordinates.",
+          {"piece_x": _I, "piece_y": _I, "piece_w": _I, "piece_h": _I,
+           "background_x": _I, "background_y": _I, "background_w": _I, "background_h": _I}, []),
+    _tool("phone_hold",
+          "Press and hold a control until it finishes (a progress bar filling, a hold-to-confirm button) then let go "
+          "at the right moment, with a safety timeout of 15 s. Box is from phone_read_screen or a phone_screenshot.",
+          {"x": _I, "y": _I, "w": _I, "h": _I, "timeout": _with(_N, "seconds, default 15")}, ["x", "y", "w", "h"]),
     _tool("phone_routines", "The saved routines, and when each runs next.", reads=True),
     _tool("phone_run_routine", "Run a saved routine now and return how it ended.", {"name": _S}, ["name"]),
     _tool("phone_history", "What ran on the phones lately, newest first.", {"limit": _I}, reads=True),
@@ -222,6 +242,39 @@ def _run_routine(a):
     return _text(text)
 
 
+def _extract_screen(h, a):
+    import json
+    ex = h.screen_extract(photos=a.get("photos", True))
+    shown = {"size": ex["size"], "items": ex["items"], "photos": ex["photos"],
+             "rows": [r["text"] for r in ex["rows"]]}
+    return _text(json.dumps(shown, ensure_ascii=False, indent=1)[:12000])
+
+
+def _extract_list(h, a):
+    import json
+    res = h.walk_list(screens=min(int(a.get("screens", 8)), 25), photos=a.get("photos", True),
+                      directory=a.get("directory"))
+    return _text(json.dumps(res, ensure_ascii=False)[:16000])
+
+
+def _slide_align(h, a):
+    import json
+    kw = {}
+    if all(a.get(f"piece_{k}") is not None for k in ("x", "y", "w", "h")):
+        kw["piece_box"] = {k: a[f"piece_{k}"] for k in ("x", "y", "w", "h")}
+    if all(a.get(f"background_{k}") is not None for k in ("x", "y", "w", "h")):
+        kw["background_box"] = {k: a[f"background_{k}"] for k in ("x", "y", "w", "h")}
+    res = h.slide_align(**kw)
+    return _text(json.dumps(res, ensure_ascii=False, default=str)[:8000])
+
+
+def _hold(h, a):
+    import json
+    res = h.hold_until_done({"x": a["x"], "y": a["y"], "w": a["w"], "h": a["h"]},
+                            timeout=min(float(a.get("timeout", 15)), 15.0))
+    return _text(json.dumps(res, ensure_ascii=False, default=str)[:4000])
+
+
 def _list_routines(_a):
     lines = [f"{r['name']}: {routines.when(r)}" + ("" if r.get("enabled") else " (off)") for r in routines.every_routine()]
     return _text("\n".join(lines) or "no routines saved")
@@ -237,7 +290,9 @@ def _history(a):
 _ON_PHONE = {"phone_status": lambda h, a: _status(h), "phone_screenshot": lambda h, a: _screenshot(h),
              "phone_read_screen": lambda h, a: _text(_screen_text(h.screen(), h)), "phone_open_app": _open_app,
              "phone_tap_text": _tap_text, "phone_tap_at": _tap_at, "phone_type": _type, "phone_press": _press,
-             "phone_scroll": _scroll, "phone_wait_for": _wait_for, "phone_ask_owner": _ask_owner}
+             "phone_scroll": _scroll, "phone_wait_for": _wait_for, "phone_ask_owner": _ask_owner,
+             "phone_extract_screen": _extract_screen, "phone_extract_list": _extract_list,
+             "phone_slide_align": _slide_align, "phone_hold": _hold}
 _WITHOUT = {"phone_routines": _list_routines, "phone_run_routine": _run_routine, "phone_history": _history}
 
 

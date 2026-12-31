@@ -116,7 +116,7 @@ OP_NAMES = (
     "screen.capture", "screen.bounds", "screen.require", "screen.digest",
     "screen.text", "screen.text_pixels",
     "input.tap", "input.press", "input.drag", "input.scroll",
-    "input.keys", "input.text",
+    "input.touch", "input.keys", "input.text",
     "nav.home", "nav.back", "nav.recents",
     "apps.launch", "apps.current", "apps.list",
     "device.wake",

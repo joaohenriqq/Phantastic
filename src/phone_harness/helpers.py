@@ -759,6 +759,74 @@ def shell(cmd, binary=False, timeout=60):
 
 # --- timing -----------------------------------------------------------------
 
+# --- seeing and gesturing with precision ------------------------------------
+
+def _driver():
+    """The current phone as a Driver, for the modules that see pixels."""
+    from .driver import BackendDriver
+    return BackendDriver(phone)
+
+
+def slide_align(driver=None, hold=None, **kw):
+    """Solve a slider captcha: find the notch, then drag the piece onto it.
+
+    The match is ddddocr's slide_match; the drag is a curved, eased path with
+    a small vertical wobble and a short pause before lifting the finger.
+    Returns the alignment, what was matched and where the gesture ended.
+    """
+    from . import visual_slider_align as _slider
+    drv = driver or _driver()
+    return _slider.solve(drv, hold=hold, **kw)
+
+
+def hold_until_done(box, driver=None, **kw):
+    """Press and hold a control until it finishes, then let go.
+
+    `box` is {x, y, w, h} from screen()/find_text() or from phone_screenshot
+    pixels. While the finger is down the region is sampled every ~100 ms; the
+    press releases when the bar fills or the control changes state, with a
+    human pause (50-120 ms), and never later than `timeout` (15 s)."""
+    from . import reactive_long_press as _hold
+    drv = driver or _driver()
+    return _hold.long_press_reactive(drv, box, **kw)
+
+
+def screen_extract(photos=True, output=None, min_confidence=0.3):
+    """This screen as structured data: rows, prices, items and product photos.
+
+    `output`, when given, is a directory: the photos are cropped there and the
+    JSON is written beside them. Returns the extracted dict."""
+    from . import screen_extract as _sx
+    drv = _driver()
+    frame = drv.grab()
+    boxes = _sx._local_boxes(frame, drv.text(min_confidence=min_confidence))
+    ex = _sx.extract(frame, photos=photos, text=boxes)
+    if output:
+        _sx.save(ex, output, frame.image)
+    return ex
+
+
+def walk_list(screens=8, output=None, photos=True, **kw):
+    """Read a whole scrollable list (a menu, a catalog) in one call.
+
+    Captures, extracts, scrolls with overlap, drops repeats, stops when the
+    screen stops changing. `output` keeps photos and JSON on disk."""
+    from . import screen_extract as _sx
+    drv = _driver()
+
+    def scroll_fn(amount_px, frame):
+        win = frame.bounds or _win()
+        px = win["x"] + win["w"] / 2.0
+        py = win["y"] + win["h"] * 0.62
+        send("input.scroll", x=px, y=py, dx=0, dy=-int(amount_px))
+
+    kw["directory"] = output
+    kw["image_writer"] = (lambda ex, frame, d, n=[0]: (
+        n.__setitem__(0, n[0] + 1) or _sx.save(ex, d, frame.image, prefix=f"s{n[0]:02d}")
+    )) if output else None
+    return _sx.walk(drv, scroll_fn, screens=screens, photos=photos, **kw)
+
+
 def wait(seconds=1.0):
     time.sleep(seconds)
 
