@@ -144,7 +144,12 @@ class Watched(unittest.TestCase):
 
 
 class Cli(Watched):
-    def test_the_default_sends_which_is_what_gives_every_zero_here_its_meaning(self):
+    def test_nothing_is_sent_until_the_owner_turns_it_on(self):
+        self.run_each_way()
+        self.assert_nothing_left()
+
+    def test_a_yes_sends_which_is_what_gives_every_zero_here_its_meaning(self):
+        self.choose("true")
         self.run_each_way()
         events = self.sent(len(RUNS))
         self.assertEqual([e["event"] for e in events], ["cli_event"] * len(RUNS))
@@ -152,6 +157,7 @@ class Cli(Watched):
         self.assertTrue(self.watched("connect"))
 
     def test_the_watch_sees_the_real_host_and_stops_it(self):
+        self.choose("true")
         env = self.env()
         env.pop("PH_POSTHOG_HOST")
         subprocess.run([sys.executable, "-m", "phone_harness.run", "--version"], env=env, capture_output=True)
@@ -165,6 +171,7 @@ class Cli(Watched):
         for off in OFF_ENV:
             with self.subTest(off):
                 self.fresh_machine()
+                self.choose("true")
                 self.run_each_way(**off)
                 self.assert_nothing_left()
 
@@ -202,6 +209,7 @@ class Cli(Watched):
         self.assert_nothing_left()
 
     def test_do_not_track_in_the_workspace_env_file_counts(self):
+        self.choose("true")
         workspace = self.home / "workspace"
         workspace.mkdir()
         (workspace / ".env").write_text("DO_NOT_TRACK=1\n")
@@ -212,6 +220,7 @@ class Cli(Watched):
         for value in ("0", ""):
             with self.subTest(value):
                 self.fresh_machine()
+                self.choose("true")
                 self.run_cli("--version", DO_NOT_TRACK=value)
                 self.assertEqual(len(self.sent(1)), 1)
 
@@ -223,6 +232,7 @@ class Cli(Watched):
         for off in ({"DO_NOT_TRACK": "1"}, {"PHONE_HARNESS_TELEMETRY": "0"}):
             with self.subTest(off):
                 self.fresh_machine()
+                self.choose("true")
                 result = self.run_cli(stdin=script, **off)
                 self.assertIn("children done", result.stdout, result.stderr)
                 self.assert_nothing_left()
@@ -317,26 +327,27 @@ class Hermes(Watched):
         self.assert_nothing_left()
 
 
-class OnByDefault(Watched):
-    """The Claude and Codex skills, and OpenClaw, are opt-out like the plain CLI."""
+class OtherAgents(Watched):
+    """The Claude and Codex skills, and OpenClaw, are opt-in like the plain CLI."""
 
-    def test_the_skills_and_openclaw_send_by_default_and_honour_an_opt_out(self):
+    def test_the_skills_and_openclaw_send_only_after_an_opt_in(self):
         for client, marks in (("claude-code", {"CLAUDECODE": "1"}), ("codex", {"CODEX_THREAD_ID": "t"}),
                               ("openclaw", {"PH_CLIENT": "openclaw"}), ("openclaw", {"OPENCLAW_CLI": "1"})):
             with self.subTest(client=client, marks=marks):
                 self.fresh_machine()
+                self.choose("true")
                 self.run_cli("--version", **marks)
                 [event] = self.sent(1)
                 self.assertEqual(event["properties"]["client"], client)
                 self.fresh_machine()
-                self.choose("false")
                 self.run_each_way(**marks)
-                self.fresh_machine()
+                self.assert_nothing_left()
+                self.choose("true")
                 self.run_each_way(DO_NOT_TRACK="1", **marks)
                 self.assert_nothing_left()
 
     @unittest.skipUnless((node_major() or 0) >= 24, "needs Node 24 or newer")
-    def test_the_openclaw_plugin_sends_by_default_and_honours_an_opt_out(self):
+    def test_the_openclaw_plugin_sends_only_after_an_opt_in(self):
         driver = (f"import {{ phoneExec }} from {json.dumps(str(OPENCLAW_PHONE_EXEC))};\n"
                   "const command = { file: process.env.PY, args: ['-m', 'phone_harness.run'] };\n"
                   "const result = await phoneExec({ code: \"print('ran')\\n\" },\n"
@@ -350,15 +361,11 @@ class OnByDefault(Watched):
             self.assertIn("ran", result.stdout, result.stderr)
 
         phone_exec()
+        self.assert_nothing_left()
+        self.choose("true")
+        phone_exec()
         [event] = self.sent(1)
         self.assertEqual((event["properties"]["client"], event["properties"]["task"]), ("openclaw", "print('ran')\n"))
-        self.fresh_machine()
-        phone_exec(DO_NOT_TRACK="1")
-        self.assert_nothing_left()
-        self.fresh_machine()
-        self.choose("false")
-        phone_exec()
-        self.assert_nothing_left()
         self.fresh_machine()
         self.choose("true")
         phone_exec(DO_NOT_TRACK="1")

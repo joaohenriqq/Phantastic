@@ -7,6 +7,8 @@ Kept apart because they live differently:
              ~/.config/phone-harness/config.json
            The cloud sign-in sits beside it, private to the user:
              ~/.config/phone-harness/auth.json
+           So do saved routines, one file each:
+             ~/.config/phone-harness/routines/NAME.json
   state    what the harness learned — remembered phones and which is
            primary, the attached cloud phone, the pid of a running awake
            session. Machine-managed, rebuildable, never worth backing up.
@@ -14,6 +16,10 @@ Kept apart because they live differently:
              ~/.local/state/phone-harness/cloud.json
              ~/.local/state/phone-harness/telemetry.json
              ~/.local/state/phone-harness/run/awake.pid
+           What ran, the last alerts, and when each routine last started:
+             ~/.local/state/phone-harness/runs/
+             ~/.local/state/phone-harness/alerts.json
+             ~/.local/state/phone-harness/routines.json
   cache    the once-a-day update check: when it last looked, and the latest
            version it saw.
              ~/.cache/phone-harness/update.json
@@ -75,7 +81,8 @@ _load_env_files()
 
 DEFAULTS = {
     "platform": "ios" if sys.platform == "darwin" else "android",
-    "telemetry": True,         # usage events; `config set telemetry false`
+    "telemetry": False,        # usage events, script text included; `config set telemetry true`
+    "language": "",            # of the panel and alerts: en, pt or es; empty = the computer's
     "android": {
         "adb": "adb",          # the binary; a path if it is not on PATH
         "poke_every": 25,      # seconds between keep-awake pokes
@@ -90,6 +97,25 @@ DEFAULTS = {
     "ios": {
         "restore_clipboard": False,   # put the old clipboard back after a paste
         "paste_settle": 2.0,          # ...after this many seconds, if so
+    },
+    "guard": {
+        "mode": "warn",        # a captcha, code or password screen: warn, pause or off (guard.py)
+        "wait_minutes": 10,    # how long `pause` waits for the owner
+    },
+    "alerts": {
+        "desktop": True,       # a notification on this computer
+        "command": "",         # also run this, with PH_ALERT_TITLE and PH_ALERT_TEXT set
+    },
+    "history": {
+        "enabled": True,       # what ran, kept on this computer (journal.py)
+        "keep": 200,           # runs
+    },
+    "routines": {
+        "wait_minutes": 10,    # how long a routine waits for a phone another script has
+        "grace_minutes": 15,   # how late one may start before that time is skipped
+    },
+    "panel": {
+        "port": 50410,         # `phone-harness panel`; the next free one if taken
     },
 }
 
@@ -173,16 +199,6 @@ def load():
 
 def save(data):
     _write(paths()["config"], data)
-
-
-def config_unreadable():
-    """config.json exists and cannot be read, so what it says is unknown."""
-    try:
-        return not isinstance(json.loads(paths()["config"].read_text()), dict)
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError):
-        return True
 
 
 # --- settings ----------------------------------------------------------------
