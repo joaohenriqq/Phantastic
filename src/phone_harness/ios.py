@@ -25,7 +25,7 @@ import importlib
 import os
 
 from . import ocr as _vision
-from .transport import Backend
+from .transport import Backend, Unsupported
 
 
 def _load_transport():
@@ -103,6 +103,32 @@ class IPhone(Backend):
 
     def _input_scroll(self, x, y, dy, dx=0, steps=6):
         self.mirror.scroll_wheel(dy, x, y, steps=steps, dx=dx)
+
+    def _input_touch(self, action, x=None, y=None, path=None, hold=0.0):
+        """Low-level touch over iPhone Mirroring: one Quartz mouse event per
+        call, or a whole path (DOWN, Dragged…, hold, UP) through whichever
+        transport is loaded."""
+        impl = self.mirror
+        if action == "path":
+            if not path:
+                raise ValueError("path must have at least one point")
+            fn = getattr(impl, "touch_path", None)
+            if fn is not None:
+                fn(path, hold=hold)
+            else:
+                impl.drag(path[0][0], path[0][1], path[-1][0], path[-1][1],
+                          duration=max(0.05, sum(p[2] for p in path[1:]) or 0.1),
+                          steps=max(1, len(path) - 1))
+            return {"events": len(path) + (1 if hold else 0)}
+        if action not in ("down", "move", "up"):
+            raise ValueError(f"unknown touch action {action!r}")
+        if x is None or y is None:
+            raise ValueError(f"touch {action} needs x and y")
+        fn = getattr(impl, "touch", None)
+        if fn is None:
+            raise Unsupported("this mirroring transport cannot split a touch")
+        fn(action, x, y)
+        return {"action": action}
 
     def _input_keys(self, combo):
         self.mirror.press(combo)
@@ -711,7 +737,7 @@ def _ax_watch_open(mirror, on_notify):
 # works while the session is blocked, as long as the window exists.
 _ACTION_OPS = frozenset({
     "screen.text", "screen.text_pixels",
-    "input.tap", "input.press", "input.drag", "input.scroll",
+    "input.tap", "input.press", "input.drag", "input.scroll", "input.touch",
     "input.keys", "input.text",
     "nav.home", "nav.recents",
     "apps.launch",

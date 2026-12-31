@@ -582,6 +582,64 @@ class Android(Backend):
         self._sh(f"input swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} "
                  f"{max(600, int(travel * 4))}")
 
+    def _input_touch(self, action, x=None, y=None, path=None, hold=0.0):
+        """Low-level touch: one event, or a whole path in one shell call.
+
+        `action` is down | move | up, each one `input motionevent` on its own,
+        or "path" with path=[(x, y, delay_s)]: DOWN at the first point, a MOVE
+        per later point, `hold` seconds of stillness, then UP. The batched form
+        is what makes a natural drag affordable: every separate adb call costs
+        about 120 ms, greasing the gesture into something no thumb does.
+        """
+        self._gate()
+        if action == "path":
+            if not path:
+                raise ValueError("path must have at least one point")
+            x0, y0 = int(round(path[0][0])), int(round(path[0][1]))
+            last = (x0, y0)
+            parts = [f"input motionevent DOWN {x0} {y0}"]
+            for px, py, delay in path[1:]:
+                if delay > 0:
+                    parts.append(f"sleep {delay:.3f}")
+                parts.append(f"input motionevent MOVE {int(round(px))} {int(round(py))}")
+                last = (int(round(px)), int(round(py)))
+            if hold > 0:
+                parts.append(f"sleep {hold:.3f}")
+            parts.append(f"input motionevent UP {last[0]} {last[1]}")
+            if self._motionevents is not False:
+                try:
+                    self._sh(" && ".join(parts), timeout=max(60, 20 + (hold or 0)))
+                    self._motionevents = True
+                    return {"events": len(parts)}
+                except RuntimeError:
+                    if self._motionevents:
+                        raise
+                    self._motionevents = False
+            # No motionevent on this Android: one swipe is all there is. It
+            # lifts while still moving, so the phone coasts a little past.
+            travel = 0
+            for px, py, _ in path:
+                travel = max(travel, abs(int(round(px)) - x0), abs(int(round(py)) - y0))
+            self._sh(f"input swipe {x0} {y0} {last[0]} {last[1]} "
+                     f"{max(600, int(travel * 4))}")
+            return {"fallback": "swipe"}
+        if action not in ("down", "move", "up"):
+            raise ValueError(f"unknown touch action {action!r}")
+        if x is None or y is None:
+            raise ValueError(f"touch {action} needs x and y")
+        if self._motionevents is False:
+            raise Unsupported("this Android has no `input motionevent`; "
+                              "a path gesture is the only touch it can take")
+        try:
+            self._sh(f"input motionevent {action.upper()} {int(round(x))} {int(round(y))}")
+            self._motionevents = True
+        except RuntimeError:
+            if self._motionevents:
+                raise
+            self._motionevents = False
+            raise Unsupported("this Android has no `input motionevent`") from None
+        return {"action": action}
+
     def _input_keys(self, combo):
         self._gate()
         parts = [p.strip().lower() for p in combo.split("+")]

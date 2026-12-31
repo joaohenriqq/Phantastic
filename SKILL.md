@@ -83,6 +83,11 @@ fails, continue with Apple. Agent control on Mac still uses Apple's iPhone Mirro
 - `scroll_screen(direction="down", amount=0.6, settle=2.5, moved_thresh=None, at=None)` - One scroll, then the text on screen before and after.
 - `scroll_until(done, direction="down", amount=0.6, max_scrolls=60, settle=2.5, at=None)` - Scroll until `done(boxes)` is truthy or the screen stops changing.
 - `scroll_collect(extract=None, key=None, direction="down", amount=0.6, max_scrolls=400, end_after=3, settle=2.5, on_progress=None, at=None)` - Scroll a list and return `{items, stop, scrolls}`.
+- `slide_align(driver=None, hold=None, piece_box=None, background_box=None)` - Solve a slider captcha: ddddocr `slide_match` finds the notch, then a curved eased drag (micro-steps, 1-2 px vertical wobble, 120-200 ms pause before lifting) lines the piece up with it.
+- `hold_until_done(box, driver=None, timeout=15.0)` - Press and hold a control until it finishes: jittered DOWN, 100 ms OpenCV samples of a progress bar or state change, UP 50-120 ms after it completes, always released on timeout.
+- `screen_extract(photos=True, output=None)` - One capture as structured data: rows, prices (R$), items with name/price/photo, and the product photos cropped out. `output` writes photos and JSON to a directory.
+- `walk_list(screens=8, output=None, photos=True)` - Walk a whole menu/list in one call: capture, extract, scroll with overlap, drop repeats, stop when the screen stops changing. Returns `{items, photos, screens}`.
+- `screen_extract.compare({label: menu})` / `screen_extract.merge(*menus)` - Line the same menu up across stores (iFood vs 99Food) and report price spread and gaps.
 - `home()` - Go to the Home Screen.
 - `back()` - System Back, where the phone has one.
 - `app_switcher()` - Open the app switcher.

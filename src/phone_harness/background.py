@@ -222,6 +222,42 @@ def drag(x1, y1, x2, y2, duration=0.35, steps=14):
     _emit(_LMOUSE_UP, x2, y2, pid, win)
 
 
+def touch(action, x, y):
+    """One low-level touch event: 'down' | 'move' | 'up', posted straight to
+    the mirroring window's process, so the window is never raised."""
+    if action == "down":
+        pid, win = _ctx()
+        _emit(_LMOUSE_DOWN, x, y, pid, win)
+    elif action == "move":
+        pid, win = _ctx()
+        _emit(_LMOUSE_DRAGGED, x, y, pid, win)
+    elif action == "up":
+        pid, win = _ctx()
+        _emit(_LMOUSE_UP, x, y, pid, win)
+    else:
+        raise ValueError(f"unknown touch action {action!r}")
+
+
+def touch_path(path, hold=0.0):
+    """The whole gesture in one context: DOWN, Dragged per point, hold, UP."""
+    if not path:
+        raise ValueError("path must have at least one point")
+    pid, win = _ctx()
+    x0, y0 = path[0][0], path[0][1]
+    _emit(_LMOUSE_DOWN, x0, y0, pid, win)
+    last = (x0, y0)
+    try:
+        for x, y, delay in path[1:]:
+            if delay > 0:
+                time.sleep(delay)
+            _emit(_LMOUSE_DRAGGED, x, y, pid, win)
+            last = (x, y)
+        if hold > 0:
+            time.sleep(hold)
+    finally:
+        _emit(_LMOUSE_UP, last[0], last[1], pid, win)
+
+
 def scroll_wheel(dy, x, y, steps=6, dx=0):
     """Scroll by borrowing the mouse pointer, not the focus.
 

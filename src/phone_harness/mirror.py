@@ -610,6 +610,48 @@ def drag(x1, y1, x2, y2, duration=0.35, steps=14):
     _post_mouse(Quartz.kCGEventLeftMouseUp, x2, y2)
 
 
+def touch(action, x, y):
+    """One low-level touch event: 'down' | 'move' | 'up'.
+
+    Coordinates are global screen points. Down focuses the mirroring window
+    first (a swallowed Down is a lost gesture); move and up never refocus,
+    which would drop the finger mid-drag."""
+    if action == "down":
+        _focus()
+        _post_mouse(Quartz.kCGEventMouseMoved, x, y)
+        time.sleep(0.05)
+        _post_mouse(Quartz.kCGEventLeftMouseDown, x, y)
+    elif action == "move":
+        _post_mouse(Quartz.kCGEventLeftMouseDragged, x, y)
+    elif action == "up":
+        _post_mouse(Quartz.kCGEventLeftMouseUp, x, y)
+    else:
+        raise ValueError(f"unknown touch action {action!r}")
+
+
+def touch_path(path, hold=0.0):
+    """The whole gesture: DOWN at path[0], one Dragged per later point with
+    its delay, `hold` seconds of stillness, then UP. Focus happens once."""
+    if not path:
+        raise ValueError("path must have at least one point")
+    _focus()
+    x0, y0 = path[0][0], path[0][1]
+    _post_mouse(Quartz.kCGEventMouseMoved, x0, y0)
+    time.sleep(0.05)
+    _post_mouse(Quartz.kCGEventLeftMouseDown, x0, y0)
+    last = (x0, y0)
+    try:
+        for x, y, delay in path[1:]:
+            if delay > 0:
+                time.sleep(delay)
+            _post_mouse(Quartz.kCGEventLeftMouseDragged, x, y)
+            last = (x, y)
+        if hold > 0:
+            time.sleep(hold)
+    finally:
+        _post_mouse(Quartz.kCGEventLeftMouseUp, last[0], last[1])
+
+
 def scroll_wheel(dy, x, y, steps=6, dx=0):
     """Scroll-gesture at (x, y), vertical and/or horizontal.
 
