@@ -78,7 +78,7 @@ For a personal iPhone, run `phone-harness doctor ios` after choosing the
 phone. On Windows and Linux the first check may download dependencies.
 See [install.md](install.md) and [setup/](setup/) for details.
 
-**MCP:** add `https://mcp.phone-harness.com/mcp` to any MCP client ([setup](https://github.com/phone-harness/mcp)). Cloud Android and iPhone only for now.
+**MCP:** `phone-harness mcp` for your own phone ([below](#on-your-own-computer)). For cloud phones, add `https://mcp.phone-harness.com/mcp` to any MCP client ([setup](https://github.com/phone-harness/mcp)).
 
 **Hermes Agent:** `hermes plugins install phone-harness/phone-harness/integrations/hermes`. See [integrations/hermes](integrations/hermes/README.md).
 
@@ -125,6 +125,19 @@ PY
 ```
 
 Helpers are pre-imported; [helpers.py](src/phone_harness/helpers.py) has the full list. The agent saves its own helpers in `~/.phone-harness/agent-workspace`.
+
+## On your own computer
+
+Guia em português: [GUIA.md](GUIA.md).
+
+- **Panel.** `phone-harness panel` opens a page with your phones live on it. Click to tap, drag to scroll, type, watch what an agent is doing and stop it. English, Portuguese and Spanish.
+- **Routines.** `phone-harness routine save "Morning report" --at 09:00 --days weekdays < script.py` keeps a script and runs it at its time while the panel is open.
+- **Watchdog.** A captcha, a sign-in code, a password or a "your account is limited" notice is never tapped through. A routine pauses, notifies you and goes on when you have dealt with it. `alerts.command` can pass the alert on to anything you like.
+- **MCP for your own phone.** `claude mcp add phone -- phone-harness mcp`, or `phone-harness mcp --print-config` for Claude Desktop and other clients. A tool that acts also returns the new screen, so the model does not have to ask again.
+- **History.** `phone-harness history` lists what ran, on which phone, with its steps. Typed text is kept by its length only.
+- **Several phones.** `phone-harness --phone pixel-7 < script.py` pins one, and scripts for different phones run side by side.
+
+All of it stays on your computer: the panel listens on 127.0.0.1 behind a private link, and usage telemetry is off unless you turn it on (`phone-harness config set telemetry true`).
 
 ## Phone Harness Cloud
 
