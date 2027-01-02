@@ -49,6 +49,20 @@ def notch_scene(target_x=300, target_y=120, size=60, width=420, height=300, seed
     return piece, hole
 
 
+
+def slider_scene(piece_x=40, piece_y=120, target_x=300, target_y=120,
+                 width=420, height=300):
+    """One screenshot of a slider captcha: the notch in the background and the
+    piece already sitting somewhere else on it, as the phone shows it."""
+    piece, hole = notch_scene(target_x, target_y, width=width, height=height)
+    screen = hole.copy()
+    h, w = piece.shape[:2]
+    inside = piece[:, :, 3] > 0
+    roi = screen[piece_y:piece_y + h, piece_x:piece_x + w]
+    roi[inside] = piece[:, :, :3][inside]
+    return screen, {"x": piece_x, "y": piece_y, "w": w, "h": h}
+
+
 class ToyDriver(Driver):
     """A phone that never moves: frames come from `frames`, touches are kept."""
 
@@ -257,6 +271,64 @@ class ReactiveLongPress(unittest.TestCase):
         _, x, y = drv.events[0]
         self.assertLessEqual(abs(x - 70), 4.0001)   # centre of the box, in points
         self.assertLessEqual(abs(y - 260), 4.0001)
+
+
+@unittest.skipUnless(HAVE_CV, "OpenCV is optional")
+class SliderSolve(unittest.TestCase):
+    """The whole solve(): one capture in, one natural drag out, landing on the
+    notch. This is the path phone_slide_align takes."""
+
+    def test_solve_drags_the_piece_onto_the_notch(self):
+        screen, box = slider_scene()
+        drv = ToyDriver([screen])
+        out = slider.solve(drv, piece_box=box, rng=np.random.default_rng(3))
+        self.assertEqual(drv.events[0][0], "down")
+        self.assertEqual(drv.events[-1][0], "up")
+        # the finger starts on the piece's own centre ...
+        self.assertAlmostEqual(drv.events[0][1], box["x"] + box["w"] / 2, delta=1.5)
+        self.assertAlmostEqual(drv.events[0][2], box["y"] + box["h"] / 2, delta=1.5)
+        # ... and lifts on the notch centre, 260 px to the right
+        self.assertAlmostEqual(drv.events[-1][1], 330.0, delta=2.0)
+        self.assertAlmostEqual(drv.events[-1][2], 150.0, delta=2.0)
+        self.assertAlmostEqual(out["dx"], 260.0, delta=2.0)
+        self.assertGreaterEqual(len(drv.events), 10)      # a path, not a swipe
+
+    def test_solve_halves_a_retina_capture(self):
+        screen, box = slider_scene(width=840, height=600, piece_x=80, piece_y=240,
+                                   target_x=600, target_y=240)
+        # notch_scene draws a 60 px tile; scale the scene to double for Retina
+        big = cv2.resize(screen, (840, 600), interpolation=cv2.INTER_NEAREST)
+        piece, hole = notch_scene(600, 240, size=120, width=840, height=600)
+        screen = hole.copy()
+        inside = piece[:, :, 3] > 0
+        roi = screen[240:240 + piece.shape[0], 80:80 + piece.shape[1]]
+        roi[inside] = piece[:, :, :3][inside]
+        box = {"x": 80, "y": 240, "w": piece.shape[1], "h": piece.shape[0]}
+        drv = ToyDriver([screen], bounds=(0, 0, 420, 300))     # points, half the pixels
+        out = slider.solve(drv, piece_box=box, rng=np.random.default_rng(3))
+        self.assertEqual(out["scale"], [0.5, 0.5])
+        self.assertAlmostEqual(drv.events[-1][1], (660) / 2, delta=2.0)
+        self.assertAlmostEqual(drv.events[-1][2], (240 + 60) / 2, delta=2.0)
+
+    def test_solve_without_a_piece_box_is_an_error_not_a_guess(self):
+        drv = ToyDriver([np.zeros((300, 420, 3), np.uint8)])
+        with self.assertRaises(slider.SlideMatchError):
+            slider.solve(drv)
+        self.assertEqual(drv.events, [])          # nothing was touched
+
+    def test_solve_takes_the_arguments_helpers_and_mcp_pass(self):
+        """helpers.slide_align calls _slider.solve(drv, hold=hold, **kw) and the
+        MCP tool adds piece_box/background_box; it did not exist at all."""
+        import inspect
+        self.assertTrue(callable(getattr(slider, "solve", None)))
+        sig = inspect.signature(slider.solve)
+        for name in ("driver", "hold", "piece_box", "background_box"):
+            self.assertIn(name, sig.parameters)
+        screen, box = slider_scene()
+        drv = ToyDriver([screen])
+        out = slider.solve(drv, hold=0.15, piece_box=box, background_box=None)
+        self.assertAlmostEqual(out["hold"], 0.15, delta=0.001)
+        self.assertEqual(drv.events[-1][0], "up")
 
 if __name__ == "__main__":
     unittest.main()

@@ -308,3 +308,90 @@ def capture_crops(driver, piece_box, background_box=None):
     else:
         background, _ = drv.crop(frame.image, background_box)
     return frame, piece, background
+
+
+def _hide(img, box, pad=3):
+    """A copy of `img` with `box` painted over in the surrounding tone.
+
+    The piece is drawn on top of the same background that holds the notch; left
+    as is, slide_match finds the piece where it already sits and answers
+    dx = 0. Painting the piece out leaves the notch as the only thing the piece
+    can line up with."""
+    import cv2
+    b = drv.box_of(box)
+    out = img.copy()
+    h, w = out.shape[:2]
+    x1 = max(0, b["x"] - pad)
+    y1 = max(0, b["y"] - pad)
+    x2 = min(w, b["x"] + b["w"] + pad)
+    y2 = min(h, b["y"] + b["h"] + pad)
+    if x2 <= x1 or y2 <= y1:
+        return out
+    ring = np.concatenate([out[max(0, y1 - 12):y1].reshape(-1, out.shape[2]),
+                           out[y2:min(h, y2 + 12)].reshape(-1, out.shape[2])]) \
+        if h > 12 else out.reshape(-1, out.shape[2])
+    fill = np.median(ring, axis=0).astype(out.dtype) if len(ring) else 0
+    out[y1:y2, x1:x2] = fill
+    return out
+
+
+def align_in_frame(frame, piece_box, background_box=None, min_confidence=0.0,
+                   hide_piece=True, **kw):
+    """Where the notch is, in the frame's own pixels, from one capture.
+
+    `piece_box` is the piece as the screenshot shows it (frame pixels, the
+    space helpers.image_point() takes); `background_box` defaults to the whole
+    screenshot. Returns (alignment, origin): `origin` is the piece's centre in
+    frame pixels, which is what in_device() turns into a touch point."""
+    piece, (px, py) = drv.crop(frame.image, piece_box)
+    if background_box is None:
+        background, (bx, by) = frame.image, (0, 0)
+    else:
+        background, (bx, by) = drv.crop(frame.image, background_box)
+    masked = hide_piece and background_box is None
+    try:
+        if masked:
+            background = _hide(background, piece_box)
+        a = SlideAlignment.pieces(piece, background, min_confidence=min_confidence, **kw)
+    except SlideMatchError:
+        if not masked:
+            raise
+        # masking may have painted over the notch itself: try the raw frame
+        background, (bx, by) = frame.image, (0, 0)
+        a = SlideAlignment.pieces(piece, background, min_confidence=min_confidence, **kw)
+    x1, y1, x2, y2 = _bbox(_read_image(piece, -1))
+    origin = (px + x1 + (x2 - x1) / 2.0, py + y1 + (y2 - y1) / 2.0)
+    target = (bx + a.target_x, by + a.target_y)
+    return SlideAlignment(target[0], target[1], dx=target[0] - origin[0],
+                          confidence=a.confidence, piece_size=a.piece_size,
+                          piece_box=a.piece_box), origin
+
+
+def solve(driver, hold=None, piece_box=None, background_box=None,
+          min_confidence=0.0, rng=None, hide_piece=True, **kw):
+    """Grab the screen once, find the notch, drag the piece onto it.
+
+    `piece_box` says where the piece is in the screenshot; without it there is
+    nothing to match and no finger to place, so it is required. `**kw` goes to
+    ease_out_path (steps, jitter, duration, jitter_mode). Returns the plan and
+    what the gesture did, all in device coordinates."""
+    if not piece_box:
+        raise SlideMatchError(
+            "pass piece_box={x, y, w, h} in screenshot pixels: the piece to drag")
+    frame = driver.grab()
+    align, origin = align_in_frame(frame, piece_box, background_box,
+                                   min_confidence=min_confidence,
+                                   hide_piece=hide_piece)
+    done = solve_alignment(driver, align, origin, frame=frame, hold=hold,
+                           rng=rng, **kw)
+    plan = align.in_device(frame, origin)
+    return {
+        "from": [round(v, 1) for v in plan["start"]],
+        "target": [round(v, 1) for v in plan["target"]],
+        "dx": round(plan["dx"], 1),
+        "confidence": round(align.confidence, 3),
+        "hold": round(done["hold"], 3),
+        "moves": len(done["points"]) - 1,
+        "frame_size": list(frame.size),
+        "scale": [round(v, 4) for v in plan["scale"]],
+    }
