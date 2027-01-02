@@ -130,5 +130,35 @@ class Tools(test_routines.Home):
         self.assertEqual(json.loads(done.stdout)["result"], {})
 
 
+
+class VisionTools(unittest.TestCase):
+    """The glue between the MCP arguments and the helpers they call."""
+
+    class H:
+        def __init__(self):
+            self.calls = {}
+
+        def walk_list(self, **kw):
+            self.calls["walk_list"] = kw
+            return {"items": [], "screens": 1}
+
+        def hold_until_done(self, box, **kw):
+            self.calls["hold"] = box
+            return {}
+
+        def image_point(self, x, y, image_size):
+            return x / 2, y / 2                    # a Retina screenshot
+
+    def test_the_list_is_saved_where_asked(self):
+        h = self.H()
+        mcp_server._extract_list(h, {"directory": "/tmp/menu"})
+        self.assertEqual(h.calls["walk_list"]["output"], "/tmp/menu")
+
+    def test_a_screenshot_box_is_held_in_device_points(self):
+        h = self.H()
+        mcp_server._hold(h, {"x": 40, "y": 500, "w": 200, "h": 40,
+                             "image_width": 840, "image_height": 600})
+        self.assertEqual(h.calls["hold"], {"x": 20, "y": 250, "w": 100, "h": 20})
+
 if __name__ == "__main__":
     unittest.main()

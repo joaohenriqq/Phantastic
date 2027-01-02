@@ -241,5 +241,22 @@ class ReactiveLongPress(unittest.TestCase):
         self.assertEqual(res.reason, 'state')
 
 
+    def test_device_box_is_scaled_into_a_retina_frame(self):
+        """screen() boxes are device points; a Retina capture is twice that.
+        The same bar as above, given in points, must still release on fill."""
+        frames = []
+        for pct in (0, 40, 100, 100):
+            img = np.zeros((600, 840, 3), np.uint8)
+            img[500:540, 40:40 + 2 * pct] = (0, 200, 0)
+            frames.append(img)
+        drv = ToyDriver(frames, bounds=(0, 0, 420, 300))
+        res = hold.long_press_reactive(drv, {"x": 20, "y": 250, "w": 100, "h": 20},
+                                       device_box=True, timeout=5.0, interval=0.05,
+                                       sleep=lambda s: None)
+        self.assertTrue(res.done)
+        _, x, y = drv.events[0]
+        self.assertLessEqual(abs(x - 70), 4.0001)   # centre of the box, in points
+        self.assertLessEqual(abs(y - 260), 4.0001)
+
 if __name__ == "__main__":
     unittest.main()

@@ -242,7 +242,10 @@ def save(extracted, directory, image, prefix="screen"):
 def signature(rows_or_items):
     """A hash of what is on screen, so the walk stops when nothing new comes."""
     if rows_or_items and isinstance(rows_or_items[0], dict) and "text" in rows_or_items[0]:
-        texts = [r["text"].strip().lower() for r in rows_or_items]
+        # noise (status-bar clock, ratings) changes on its own and would keep
+        # a finished walk scrolling until `screens` runs out
+        texts = [r["text"].strip().lower() for r in rows_or_items
+                 if r.get("role") != "noise"]
     else:
         texts = [(i.get("name", "") + " " + str(i.get("price", ""))).strip().lower()
                  for i in rows_or_items]
@@ -379,7 +382,7 @@ def walk(driver, scroll_fn, screens=8, overlap=0.25, photos=True, settle=0.6,
         same = same + 1 if sig == last_sig else 0
         last_sig = sig
         for it in ex["items"]:
-            key = (it["name"].strip().lower(), it["price"])
+            key = (normalise(it["name"]), it["price"])
             if key in seen:
                 continue
             seen.add(key)

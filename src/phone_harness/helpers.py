@@ -782,12 +782,13 @@ def slide_align(driver=None, hold=None, **kw):
 def hold_until_done(box, driver=None, **kw):
     """Press and hold a control until it finishes, then let go.
 
-    `box` is {x, y, w, h} from screen()/find_text() or from phone_screenshot
-    pixels. While the finger is down the region is sampled every ~100 ms; the
+    `box` is {x, y, w, h} in device coordinates, as screen()/find_text()
+    give it (image_point() converts screenshot pixels). While the finger is down the region is sampled every ~100 ms; the
     press releases when the bar fills or the control changes state, with a
     human pause (50-120 ms), and never later than `timeout` (15 s)."""
     from . import reactive_long_press as _hold
     drv = driver or _driver()
+    kw.setdefault("device_box", True)
     return _hold.long_press_reactive(drv, box, **kw)
 
 

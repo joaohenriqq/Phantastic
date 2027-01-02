@@ -94,8 +94,10 @@ TOOLS = [
            "background_x": _I, "background_y": _I, "background_w": _I, "background_h": _I}, []),
     _tool("phone_hold",
           "Press and hold a control until it finishes (a progress bar filling, a hold-to-confirm button) then let go "
-          "at the right moment, with a safety timeout of 15 s. Box is from phone_read_screen or a phone_screenshot.",
-          {"x": _I, "y": _I, "w": _I, "h": _I, "timeout": _with(_N, "seconds, default 15")}, ["x", "y", "w", "h"]),
+          "at the right moment, with a safety timeout of 15 s. Box is from phone_read_screen as it is, or from a "
+          "phone_screenshot together with that picture's width and height.",
+          {"x": _I, "y": _I, "w": _I, "h": _I, "image_width": _I, "image_height": _I,
+           "timeout": _with(_N, "seconds, default 15")}, ["x", "y", "w", "h"]),
     _tool("phone_routines", "The saved routines, and when each runs next.", reads=True),
     _tool("phone_run_routine", "Run a saved routine now and return how it ended.", {"name": _S}, ["name"]),
     _tool("phone_history", "What ran on the phones lately, newest first.", {"limit": _I}, reads=True),
@@ -253,7 +255,7 @@ def _extract_screen(h, a):
 def _extract_list(h, a):
     import json
     res = h.walk_list(screens=min(int(a.get("screens", 8)), 25), photos=a.get("photos", True),
-                      directory=a.get("directory"))
+                      output=a.get("directory"))
     return _text(json.dumps(res, ensure_ascii=False)[:16000])
 
 
@@ -270,7 +272,12 @@ def _slide_align(h, a):
 
 def _hold(h, a):
     import json
-    res = h.hold_until_done({"x": a["x"], "y": a["y"], "w": a["w"], "h": a["h"]},
+    x1, y1, x2, y2 = a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]
+    if a.get("image_width") and a.get("image_height"):
+        size = (a["image_width"], a["image_height"])
+        x1, y1 = h.image_point(x1, y1, image_size=size)
+        x2, y2 = h.image_point(x2, y2, image_size=size)
+    res = h.hold_until_done({"x": x1, "y": y1, "w": x2 - x1, "h": y2 - y1},
                             timeout=min(float(a.get("timeout", 15)), 15.0))
     return _text(json.dumps(res, ensure_ascii=False, default=str)[:4000])
 

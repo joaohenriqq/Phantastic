@@ -170,6 +170,33 @@ class Walk(unittest.TestCase):
 
 
 
+    def test_a_changing_clock_does_not_keep_the_walk_going(self):
+        """The list ended; only noise (a rating, the clock) differs between
+        the last two screens. The walk must stop, and a repeat spelled a
+        little differently is still one item."""
+        class Toy:
+            def __init__(self, texts):
+                self.texts, self.i = texts, 0
+
+            def grab(self):
+                return Frame(None, {"x": 0, "y": 0, "w": 400, "h": 600})
+
+            def text(self, min_confidence=0.3):
+                return self.texts[min(self.i, len(self.texts) - 1)]
+
+        screen = [box("X-Bacon", 30, 100), box("R$ 24,90", 300, 100, 80)]
+        toy = Toy([screen + [box("4,8", 30, 20, 40)],
+                   [box("X bacon", 30, 100), box("R$ 24,90", 300, 100, 80),
+                    box("4,9", 30, 20, 40)]] + [screen + [box("4,7", 30, 20, 40)]] * 5)
+
+        def scroll(amount, frame):
+            toy.i += 1
+
+        res = sx.walk(toy, scroll, screens=8, photos=False, sleep=lambda s: None)
+        self.assertEqual(len(res["items"]), 1)
+        self.assertLess(res["screens"], 8)
+
+
 class CompareStores(unittest.TestCase):
     """The same menu read from iFood and from 99Food, side by side."""
 

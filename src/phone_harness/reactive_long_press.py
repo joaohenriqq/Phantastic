@@ -157,14 +157,23 @@ def press_point(driver, box, image_size=None, rng=None):
             b["y"] + y * b["h"] / frame_size[1])
 
 
+def _to_image_box(frame, box):
+    """A device-space box in this frame's pixels (Retina doubles it)."""
+    b = drv.box_of(box)
+    x1, y1 = drv.from_device(frame, b["x"], b["y"])
+    x2, y2 = drv.from_device(frame, b["x"] + b["w"], b["y"] + b["h"])
+    return drv.box_of((x1, y1, x2, y2))
+
+
 def long_press_reactive(driver, box, bar_box=None, timeout=DEFAULT_TIMEOUT,
                         interval=DEFAULT_INTERVAL, rng=None, up_delay=None,
                         fill_done=FILL_DONE, hist_threshold=HIST_DISTANCE,
                         pixel_delta=PIXEL_DELTA, clock=time.monotonic,
-                        sleep=time.sleep, on_sample=None):
+                        sleep=time.sleep, on_sample=None, device_box=False):
     """Hold `box` down until the bar fills or the control changes state.
 
-    box       {x, y, w, h} of the button, image pixels.
+    box       {x, y, w, h} of the button, image pixels (device coordinates,
+              as screen() gives them, with device_box=True).
     bar_box   {x, y, w, h} of the progress bar if it is its own region;
               defaults to box itself.
     timeout   safety limit on the hold, seconds (15 by default).
@@ -182,6 +191,9 @@ def long_press_reactive(driver, box, bar_box=None, timeout=DEFAULT_TIMEOUT,
     dmin, dmax = up_delay or (UP_DELAY_MIN, UP_DELAY_MAX)
 
     frame = driver.grab()
+    if device_box:
+        box = _to_image_box(frame, box)
+        bar_box = _to_image_box(frame, bar_box)
     base_button, _ = drv.crop(frame.image, box)
     base_bar, _ = drv.crop(frame.image, bar_box)
     x, y = pick_point(box, image_size=frame.size, rng=rng)
